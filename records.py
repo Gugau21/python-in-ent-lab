@@ -26,7 +26,7 @@ def parse_record(row: dict) -> dict:
     try:
         value = float(raw_value)
     except (ValueError, OverflowError) as error:
-        raise ValueError("value must be numeric.") from error
+        raise ValueError(f"value must be numeric, got {raw_value!r}.") from error
     if not isfinite(value):
         raise ValueError("value must be finite; NaN and infinity are not readings.")
 
@@ -41,7 +41,13 @@ def parse_record(row: dict) -> dict:
         raise ValueError(f"Unsupported metric/unit pair: {metric!r}, {text['unit']!r}")
 
     # An explicit timezone prevents a local computer setting from changing the data.
-    instant = datetime.fromisoformat(text["time"])
+    # Wrap the parser's own error so the message names the field and the bad text.
+    try:
+        instant = datetime.fromisoformat(text["time"])
+    except ValueError as error:
+        raise ValueError(
+            f"time must be an ISO 8601 timestamp, got {text['time']!r}."
+        ) from error
     if instant.utcoffset() is None:
         raise ValueError("time must include a timezone, for example +00:00.")
     text["time"] = instant.astimezone(timezone.utc).isoformat()
