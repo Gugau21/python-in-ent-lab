@@ -1,5 +1,34 @@
 # Your room-sensor project — completed reference solution
 
+## Live dashboard (uv + Streamlit)
+
+The dashboard and its tooling are managed with [uv](https://docs.astral.sh/uv/).
+`pyproject.toml` lists Streamlit and Plotly; ruff and ty are dev tools.
+
+```bash
+uv sync                               # create .venv and install everything
+uv run simulate.py                    # terminal 1: append new readings every 2 s
+uv run streamlit run dashboard.py     # terminal 2: open http://localhost:8501
+```
+
+`simulate.py` copies `data/readings.csv` to `output/live/readings.csv` once and
+then appends one new minute of readings (every station, every metric) per tick.
+The dashboard re-reads the chosen file every few seconds, so new rows appear on
+their own. Use the sidebar to pick a series and move the calibration `scale` /
+`offset` sliders; the chart shows raw and calibrated values side by side and the
+summary table is recalculated with the same `process_readings` used by `run.py`.
+If the file is broken (try `data/broken.csv`), the page shows the parser's error.
+Starting values can come from the URL, for example
+`http://localhost:8501/?file=data/readings.csv&metric=humidity&scale=1.05&offset=1.5`.
+
+```bash
+uv run ruff check .                   # lint
+uv run ty check                       # type check
+uv run python -m unittest discover -s checks -p "*.py"
+```
+
+The original standard-library instructions below still work unchanged.
+
 > **Git iteration:** start with [GIT_START_HERE.md](GIT_START_HERE.md).
 > This copy adds Git settings and student-facing guides; the Python code is
 > unchanged. No `.git` history or remote is bundled. For your own unfinished
