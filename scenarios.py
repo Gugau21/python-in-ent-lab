@@ -118,11 +118,13 @@ def _bedroom_night(key: str, window: str) -> Scenario:
         story=("Two people sleep from 22:30 to 07:00. "
                + ("The window stays ajar all night, so fresh air keeps CO2 in check."
                   if ajar else
-                  "The window stays closed: by about 02:00 CO2 passes 1400 ppm and stays "
-                  "there until morning — the night when you wake up tired.")),
+                  "The window stays closed: within about an hour CO2 passes 1400 ppm and "
+                  "keeps climbing all night — the night when you wake up tired.")),
         start=_day(5, 22, 0), minutes=9 * 60 + 30,
-        make_rooms=lambda: [Bedroom()], outdoor=_cold_night,
-        events=(Event("22:30", "bedroom", "people", "Go to bed", 2),
+        make_rooms=lambda: [Bedroom(), Balcony()], outdoor=_cold_night,
+        events=(*_ramp("22:00", 7 * 60, {"temperature": (6.0, 2.5)}),
+                *_ramp("05:00", 150, {"temperature": (2.5, 4.0)}),
+                Event("22:30", "bedroom", "people", "Go to bed", 2),
                 Event("22:30", "bedroom", "window", "Window " + window, window),
                 Event("07:00", "bedroom", "people", "Get up", 0)),
         seed=21)
@@ -147,34 +149,52 @@ def _kitchen(key: str, vent: bool) -> Scenario:
                   "Nothing is ventilated: the kitchen gets hot, steamy and smoky, and the "
                   "smoke lingers long after the stove is off.")),
         start=_day(5, 17, 0), minutes=4 * 60,
-        make_rooms=lambda: [Kitchen()], outdoor=_autumn, events=tuple(events), seed=31)
+        make_rooms=lambda: [Kitchen(), Balcony()], outdoor=_autumn,
+        events=(*_ramp("17:00", 4 * 60, {"temperature": (8.0, 5.5)}), *events), seed=31)
+
+
+def _ramp(start: str, minutes: int, changes: dict[str, tuple[float, float]]) -> tuple[Event, ...]:
+    """Weather that changes gradually: hidden outdoor events every five minutes."""
+    hour, minute = map(int, start.split(":"))
+    steps = minutes // 5
+    events = []
+    for step in range(1, steps + 1):
+        at = hour * 60 + minute + 5 * step
+        values = {name: round(begin + (end - begin) * step / steps, 2)
+                  for name, (begin, end) in changes.items()}
+        events.append(Event(f"{at // 60 % 24:02d}:{at % 60:02d}", "outdoor", "outdoor",
+                            "Weather changing", values, show=False))
+    return tuple(events)
 
 
 def _weather_front() -> Scenario:
-    falling = tuple(Event(f"{hour:02d}:00", "outdoor", "outdoor", "Pressure falling",
-                          {"pressure": 1018.0 - 2.0 * (hour - 8)}, show=False)
-                    for hour in range(9, 17))
+    airing = [Event("19:00", room, "window", "Smoky dinner: windows open in the cold", "open",
+                    show=room == "kitchen") for room in ("office", "bedroom", "kitchen")]
+    closing = [Event("20:00", room, "window", "Windows closed", "closed",
+                     show=room == "kitchen") for room in ("office", "bedroom", "kitchen")]
     return Scenario(
         key="weather_front",
         title="Weather front: the barometer warns first",
-        story=("The balcony barometer drops 16 hPa between 08:00 and 16:00. Two hours "
-               "later the front arrives: it turns cold (2 °C) and the air gets dusty "
-               "(PM2.5 35 µg/m³). Airing the flat at 19:00 in that weather chills the "
-               "office and bedroom by several degrees and lets the dust in."),
+        story=("The balcony barometer drops 16 hPa between 08:00 and 16:00 — the warning. "
+               "From 17:00 the front arrives: within an hour it is 2 °C outside and the air "
+               "gets dusty (PM2.5 35 µg/m³). Dinner at 18:30 fills the kitchen with smoke, "
+               "so at 19:00 the windows are opened for an hour in that weather: the smoke "
+               "goes, but the whole flat drops to about 15 °C and the dust comes in."),
         start=_day(6, 6, 0), minutes=24 * 60,
         make_rooms=lambda: [Office(), Bedroom(), Kitchen(), Balcony()],
         outdoor=lambda: Outdoor(temperature=12.0, humidity=70.0, pressure=1018.0, pm25=8.0),
         events=(Event("08:00", "outdoor", "outdoor", "Pressure starts falling",
                       {"pressure": 1018.0}),
-                *falling,
+                *_ramp("08:00", 8 * 60, {"pressure": (1018.0, 1002.0)}),
                 Event("09:00", "office", "people", "Start work", 1),
-                Event("18:00", "outdoor", "outdoor", "Front arrives: 2 °C, PM2.5 35",
-                      {"temperature": 2.0, "humidity": 92.0, "pm25": 35.0}),
+                Event("17:00", "outdoor", "outdoor", "Front arrives",
+                      {"temperature": 12.0}),
+                *_ramp("17:00", 60, {"temperature": (12.0, 2.0), "humidity": (70.0, 92.0),
+                                     "pm25": (8.0, 35.0)}),
                 Event("18:00", "office", "people", "Finish work", 0),
-                Event("19:00", "office", "window", "Airing in the cold", "open"),
-                Event("19:00", "bedroom", "window", "Airing in the cold", "open", show=False),
-                Event("20:00", "office", "window", "Windows closed", "closed"),
-                Event("20:00", "bedroom", "window", "Windows closed", "closed", show=False),
+                Event("18:30", "kitchen", "cooking", "Dinner on the stove", True),
+                Event("19:10", "kitchen", "cooking", "Stove off", False, show=False),
+                *airing, *closing,
                 Event("23:00", "bedroom", "people", "Go to bed", 2)),
         seed=41)
 
@@ -183,13 +203,16 @@ SCENARIOS: dict[str, Scenario] = {s.key: s for s in (
     Scenario(
         key="office_day",
         title="Office day: the window stays closed",
-        story=("One person works from 09:00 with the window closed. CO2 climbs steadily, "
-               "passes 1400 ppm before lunch — headache and poor focus — and keeps rising. "
+        story=("One person works from 09:00 in a small home office with the window "
+               "closed. CO2 climbs steadily, passes 1400 ppm well before lunch — headache "
+               "and poor focus — and keeps rising. "
                "At 15:00 the window is opened for 40 minutes and CO2 falls back to outdoor "
                "levels within half an hour, then starts climbing again."),
         start=_day(5, 8, 30), minutes=10 * 60,
-        make_rooms=lambda: [Office()], outdoor=_autumn,
-        events=(Event("09:00", "office", "people", "Arrive at work", 1),
+        make_rooms=lambda: [Office(), Balcony()], outdoor=_autumn,
+        events=(*_ramp("08:30", 330, {"temperature": (8.0, 13.0)}),
+                *_ramp("14:00", 270, {"temperature": (13.0, 9.5)}),
+                Event("09:00", "office", "people", "Arrive at work", 1),
                 Event("15:00", "office", "window", "Window open", "open"),
                 Event("15:40", "office", "window", "Window closed", "closed"),
                 Event("18:00", "office", "people", "Go home", 0)),

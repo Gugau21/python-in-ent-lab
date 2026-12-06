@@ -194,5 +194,56 @@ class SimulatorTest(unittest.TestCase):
         self.assertEqual(load_events(self.dir / "nothing.csv"), [])
 
 
+class DashboardDataTest(unittest.TestCase):
+    def test_read_latest_keeps_last_good(self):
+        import tempfile
+
+        from app.data import read_latest
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "live.csv"
+            path.write_text("time,room,sensor_id,metric,value,unit\n"
+                            "2026-10-05T09:00:00+00:00,office,office-01,co2,612,ppm\n",
+                            encoding="utf-8")
+            memory: dict = {}
+            records, error = read_latest(path, memory)
+            self.assertIsNone(error)
+            self.assertEqual(len(records), 1)
+            with path.open("a", encoding="utf-8") as stream:
+                stream.write("2026-10-05T09:01:00+00:00,office,office-01,co2,6")  # half a line
+            again, error = read_latest(path, memory)
+            self.assertEqual(again, records)
+            self.assertIsNotNone(error)
+            self.assertIn("live.csv", error or "")
+
+
+class ComfortTest(unittest.TestCase):
+    def test_vpd_tetens(self):
+        from app.comfort import vpd_kpa
+        # SVP(25 °C) = 3.168 kPa (Tetens); at 50 % RH half of it is missing.
+        self.assertAlmostEqual(vpd_kpa(25.0, 50.0), 1.584, places=2)
+        self.assertAlmostEqual(vpd_kpa(20.0, 100.0), 0.0)
+
+    def test_band_names(self):
+        from app.comfort import band_of
+        self.assertEqual(band_of(0.5), "Damp / mould risk")
+        self.assertEqual(band_of(1.2), "Comfort")
+        self.assertEqual(band_of(2.5), "Too dry")
+
+    def test_paired_readings_per_room(self):
+        from app.comfort import paired
+        from app.data import to_frame
+        from scenarios import SCENARIOS
+        records = [r for minute in SCENARIOS["kitchen_vent"].run() for r in minute]
+        pairs = paired(to_frame(records))
+        self.assertEqual(set(pairs["room"]), {"kitchen"})  # the balcony is outdoors
+        self.assertEqual(len(pairs), SCENARIOS["kitchen_vent"].minutes)
+        self.assertTrue(((pairs["vpd"] > 0) & (pairs["vpd"] < 4)).all())
+
+    def test_every_scenario_measures_outdoors(self):
+        from scenarios import SCENARIOS
+        for scenario in SCENARIOS.values():
+            self.assertIn("balcony", [room.name for room in scenario.make_rooms()], scenario.key)
+
+
 if __name__ == "__main__":
     unittest.main()

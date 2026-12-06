@@ -15,7 +15,7 @@ AIR_CHANGES = {"closed": 0.5, "ajar": 2.0, "open": 6.0}
 HOOD_AIR_CHANGES = 8.0
 # One seated or sleeping adult breathes out about 0.3 litres of CO2 per minute.
 CO2_LITRES_PER_PERSON_MINUTE = 0.3
-HEATING_GAIN = 0.15  # how strongly a radiator pulls toward its target, per minute
+HEATING_GAIN = 0.25  # how strongly a radiator pulls toward its target, per minute
 COOKING_HEAT = 0.25  # degrees per minute from a stove in use
 COOKING_SMOKE = 0.35  # % obs/m per minute while cooking
 COOKING_STEAM = 0.15  # % relative humidity per minute while cooking
@@ -24,8 +24,8 @@ PERSON_MOISTURE = 0.02
 
 # Rounding and sensor noise (standard deviation) by metric.
 DECIMALS = {"temperature": 2, "humidity": 1, "pressure": 1, "co2": 0, "smoke": 2, "pm25": 1}
-NOISE = {"temperature": 0.05, "humidity": 0.3, "pressure": 0.1, "co2": 8.0, "smoke": 0.02,
-         "pm25": 0.4}
+NOISE = {"temperature": 0.03, "humidity": 0.1, "pressure": 0.05, "co2": 4.0, "smoke": 0.02,
+         "pm25": 0.3}
 NON_NEGATIVE = {"humidity", "co2", "smoke", "pm25"}
 
 
@@ -136,7 +136,7 @@ def _sensors(station: str, *metrics: str) -> tuple[Sensor, ...]:
 
 class Office(Room):
     def __init__(self) -> None:
-        super().__init__("office", 30.0, _sensors("office-01", "temperature", "humidity", "co2"),
+        super().__init__("office", 20.0, _sensors("office-01", "temperature", "humidity", "co2"),
                          temperature=21.0, humidity=45.0)
 
 
