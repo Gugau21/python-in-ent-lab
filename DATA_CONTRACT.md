@@ -23,9 +23,9 @@ one measurement of one physical quantity.
 | `time` | ISO 8601 text with an explicit timezone; the parser normalises it to UTC. |
 | `room` | Non-empty room name. |
 | `sensor_id` | Non-empty station identifier. |
-| `metric` | One of `temperature`, `humidity`, `pressure`. |
+| `metric` | One of `temperature`, `humidity`, `pressure`, `co2`, `smoke`, `pm25`. |
 | `value` | Finite float after parsing; a numeric string may arrive from a file. |
-| `unit` | `C` for temperature, `%` for relative humidity, `hPa` for pressure. |
+| `unit` | `C` for temperature, `%` for relative humidity, `hPa` for pressure, `ppm` for CO2, `% obs/m` for smoke density, `µg/m³` for PM2.5. |
 
 A measurement series has the identity **(room, sensor_id, metric)**. Do not group
 by room alone, or by sensor alone. One sensor station supplies three quantities,
