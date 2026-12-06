@@ -189,6 +189,32 @@ class SimulatorTest(unittest.TestCase):
         replay(scenario, path, speed=1e9, reset=True)
         self.assertEqual(len(read_csv(path)), first)
 
+    SENSORS = 9  # kitchen_vent: kitchen (4) + balcony (5)
+
+    def _resume_from(self, keep_lines: int, tail: str = "") -> None:
+        """Cut a full replay to `keep_lines` lines (+ a partial tail), resume, compare."""
+        from scenarios import SCENARIOS
+        from simulate import replay, write_scenario
+        scenario = SCENARIOS["kitchen_vent"]
+        self.assertEqual(sum(len(r.sensors) for r in scenario.make_rooms()), self.SENSORS)
+        full = self.dir / "full.csv"
+        write_scenario(scenario, full)
+        expected = full.read_text(encoding="utf-8")
+        live = self.dir / "live.csv"
+        lines = expected.splitlines(keepends=True)[:keep_lines]
+        live.write_text("".join(lines) + tail, encoding="utf-8", newline="\n")
+        replay(scenario, live, speed=1e9, reset=False)
+        self.assertEqual(live.read_text(encoding="utf-8"), expected)
+
+    def test_replay_resume_continues_after_whole_minutes(self):
+        self._resume_from(1 + self.SENSORS * 40)  # header + 40 whole minutes
+
+    def test_replay_resume_repairs_partial_minute_and_half_line(self):
+        self._resume_from(1 + self.SENSORS * 40 + 2, tail="2026-10-05T14:42:00+00:00,kitch")
+
+    def test_replay_resume_on_empty_file_writes_header(self):
+        self._resume_from(0)
+
     def test_missing_events_file_is_empty(self):
         from scenarios import load_events
         self.assertEqual(load_events(self.dir / "nothing.csv"), [])
@@ -214,6 +240,22 @@ class DashboardDataTest(unittest.TestCase):
             self.assertEqual(again, records)
             self.assertIsNotNone(error)
             self.assertIn("live.csv", error or "")
+
+    def test_cache_keeps_one_parse_per_file(self):
+        import tempfile
+
+        from app import data
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "grow.csv"
+            path.write_text("time,room,sensor_id,metric,value,unit\n", encoding="utf-8")
+            memory: dict = {}
+            for minute in range(5):
+                with path.open("a", encoding="utf-8") as stream:
+                    stream.write(f"2026-10-05T09:0{minute}:00+00:00,office,office-01,co2,600,ppm\n")
+                records, _ = data.read_latest(path, memory)
+                self.assertEqual(len(records), minute + 1)
+            self.assertEqual(sum(1 for key in data._PARSED if key == str(path)), 1)
+            self.assertEqual(len(data._PARSED), len(set(data._PARSED)))
 
 
 class ComfortTest(unittest.TestCase):

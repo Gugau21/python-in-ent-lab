@@ -7,7 +7,8 @@
 
 A live replay appends one simulated minute at a time to output/live/<key>.csv and
 keeps <key>.events.json beside it, listing only the events already reached.
-Without --reset an interrupted replay continues where the file ends.
+Without --reset an interrupted replay continues where the file ends; after editing
+a scenario, use --reset so that old and new physics are not mixed in one file.
 The finite fixtures in data/*.csv are never modified.
 """
 import argparse
@@ -50,19 +51,31 @@ def write_scenario(scenario: Scenario, csv_path: Path) -> int:
     return count
 
 
-def _minutes_written(csv_path: Path, sensors: int) -> int:
-    with csv_path.open(encoding="utf-8") as stream:
-        rows = sum(1 for line in stream if line.strip()) - 1  # minus the header
-    return max(0, rows) // sensors
+def _prepare(csv_path: Path, sensors: int, reset: bool) -> int:
+    """Leave the file as a header plus whole minutes; return how many minutes it holds.
+
+    A replay stopped mid-write can leave half a line or part of a minute; both are
+    cut off here, so resuming never glues rows together or repeats a minute.
+    """
+    header = ",".join(FIELDS) + "\n"
+    if reset or not csv_path.exists():
+        csv_path.write_text(header, encoding="utf-8", newline="\n")
+        return 0
+    text = csv_path.read_text(encoding="utf-8")
+    lines = text.splitlines(keepends=True)
+    rows = [line for line in lines[1:] if line.endswith("\n")] if lines[:1] == [header] else []
+    done = len(rows) // sensors
+    kept = header + "".join(rows[:done * sensors])
+    if kept != text:
+        csv_path.write_text(kept, encoding="utf-8", newline="\n")
+    return done
 
 
 def replay(scenario: Scenario, csv_path: Path, speed: float, reset: bool) -> None:
     """Append the scenario minute by minute; speed 60 means one minute per second."""
     csv_path.parent.mkdir(parents=True, exist_ok=True)
     sensors = sum(len(room.sensors) for room in scenario.make_rooms())
-    if reset or not csv_path.exists():
-        csv_path.write_text(",".join(FIELDS) + "\n", encoding="utf-8", newline="\n")
-    done = _minutes_written(csv_path, sensors)
+    done = _prepare(csv_path, sensors, reset)
     events = scenario.events_payload()
     delay = 60.0 / speed
 

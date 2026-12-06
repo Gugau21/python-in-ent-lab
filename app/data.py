@@ -5,7 +5,6 @@ records together with the error instead of nothing.
 """
 from collections.abc import MutableMapping
 from datetime import tzinfo
-from functools import lru_cache
 from pathlib import Path
 
 import pandas as pd
@@ -34,10 +33,19 @@ def relative(path: Path) -> str:
         return Path(path).name
 
 
-@lru_cache(maxsize=32)
+# One parsed copy per file: a growing live file replaces its entry instead of
+# piling up a stale copy on every refresh.
+_PARSED: dict[str, tuple[int, int, tuple[dict, ...]]] = {}
+
+
 def _load(path: str, file_format: str, mtime_ns: int, size: int) -> tuple[dict, ...]:
-    """Parse a file; mtime and size are only cache keys, so any change re-reads it."""
-    return tuple(read_data(Path(path), file_format))
+    """Parse a file unless this version (same mtime and size) is already cached."""
+    cached = _PARSED.get(path)
+    if cached and cached[:2] == (mtime_ns, size):
+        return cached[2]
+    records = tuple(read_data(Path(path), file_format))
+    _PARSED[path] = (mtime_ns, size, records)
+    return records
 
 
 def read_latest(path: Path, memory: MutableMapping) -> tuple[list[dict], str | None]:
