@@ -1,0 +1,22 @@
+[
+ {
+  "time": "2026-10-05T14:30:00+00:00",
+  "room": "kitchen",
+  "label": "Start cooking prep"
+ },
+ {
+  "time": "2026-10-05T15:00:00+00:00",
+  "room": "kitchen",
+  "label": "Stove on"
+ },
+ {
+  "time": "2026-10-05T16:00:00+00:00",
+  "room": "kitchen",
+  "label": "Stove off"
+ },
+ {
+  "time": "2026-10-05T16:30:00+00:00",
+  "room": "kitchen",
+  "label": "Leave the kitchen"
+ }
+]

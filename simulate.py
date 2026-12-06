@@ -1,98 +1,114 @@
-"""Append new synthetic readings to a CSV file, so the dashboard has live data.
+"""Generate scenario data: whole files for the Scenarios page, or a live replay.
 
-This is a demo helper, not part of the finite assignment. It copies the supplied
-fixture to a separate live file once, then appends one new minute of readings
-(every station, every metric) on each tick. The supplied data/ files never change.
+    uv run simulate.py --list                         # what can be played
+    uv run simulate.py --write-all                    # regenerate data/scenarios/
+    uv run simulate.py --scenario office_day          # live, 60x speed (1 minute/s)
+    uv run simulate.py --scenario bedroom_closed --speed 300 --reset
 
-    uv run simulate.py                  # append every 2 seconds, forever
-    uv run simulate.py --interval 1 --ticks 30
-    uv run simulate.py --reset          # start again from the fixture
+A live replay appends one simulated minute at a time to output/live/<key>.csv and
+keeps <key>.events.json beside it, listing only the events already reached.
+Without --reset an interrupted replay continues where the file ends.
+The finite fixtures in data/*.csv are never modified.
 """
 import argparse
-from datetime import datetime, timedelta
+import csv
+from datetime import datetime
+import io
+import json
 from pathlib import Path
-import random
-import shutil
 import time
 
-from readers import read_csv
 from records import FIELDS
+from scenarios import SCENARIOS, Scenario
 
 HERE = Path(__file__).resolve().parent
-FIXTURE = HERE / "data" / "readings.csv"
-LIVE_PATH = HERE / "output" / "live" / "readings.csv"
-
-# How far one step of the random walk may move, and the physical limits it keeps.
-STEP = {"temperature": 0.3, "humidity": 1.0, "pressure": 0.4}
-LIMITS = {"temperature": (15.0, 30.0), "humidity": (20.0, 80.0),
-          "pressure": (990.0, 1030.0)}
-DECIMALS = {"temperature": 2, "humidity": 1, "pressure": 1}
+SCENARIO_DIR = HERE / "data" / "scenarios"
+LIVE_DIR = HERE / "output" / "live"
 
 
-def latest_by_series(readings: list[dict]) -> dict:
-    """Return the most recent record for every (room, sensor_id, metric) series."""
-    latest = {}
-    for reading in readings:
-        key = (reading["room"], reading["sensor_id"], reading["metric"])
-        if key not in latest or reading["time"] >= latest[key]["time"]:
-            latest[key] = reading
-    return latest
+def _lines(readings: list[dict]) -> str:
+    buffer = io.StringIO()
+    csv.DictWriter(buffer, fieldnames=FIELDS, lineterminator="\n").writerows(readings)
+    return buffer.getvalue()
 
 
-def next_rows(latest: dict, rng: random.Random) -> list[dict]:
-    """Build one new minute of readings, one per series, from the previous values."""
-    instant = max(datetime.fromisoformat(r["time"]) for r in latest.values())
-    instant += timedelta(minutes=1)
-    rows = []
-    for (room, sensor_id, metric), previous in sorted(latest.items()):
-        low, high = LIMITS[metric]
-        value = previous["value"] + rng.uniform(-STEP[metric], STEP[metric])
-        value = round(min(high, max(low, value)), DECIMALS[metric])
-        rows.append({"time": instant.isoformat(), "room": room, "sensor_id": sensor_id,
-                     "metric": metric, "value": value, "unit": previous["unit"]})
-    return rows
+def _write_events(csv_path: Path, events: list[dict]) -> None:
+    csv_path.with_suffix(".events.json").write_text(
+        json.dumps(events, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
-def append_rows(path: Path, rows: list[dict]) -> None:
-    """Append complete lines in one write, so a reader rarely sees half a row."""
-    lines = []
-    for row in rows:
-        lines.append(",".join(str(row[name]) for name in FIELDS))
-    with path.open("a", encoding="utf-8", newline="") as stream:
-        stream.write("\n".join(lines) + "\n")
-        stream.flush()
+def write_scenario(scenario: Scenario, csv_path: Path) -> int:
+    """Write a whole scenario and its events file; return the number of readings."""
+    csv_path.parent.mkdir(parents=True, exist_ok=True)
+    count = 0
+    with csv_path.open("w", encoding="utf-8", newline="") as stream:
+        stream.write(",".join(FIELDS) + "\n")
+        for minute in scenario.run():
+            stream.write(_lines(minute))
+            count += len(minute)
+    _write_events(csv_path, scenario.events_payload())
+    return count
+
+
+def _minutes_written(csv_path: Path, sensors: int) -> int:
+    with csv_path.open(encoding="utf-8") as stream:
+        rows = sum(1 for line in stream if line.strip()) - 1  # minus the header
+    return max(0, rows) // sensors
+
+
+def replay(scenario: Scenario, csv_path: Path, speed: float, reset: bool) -> None:
+    """Append the scenario minute by minute; speed 60 means one minute per second."""
+    csv_path.parent.mkdir(parents=True, exist_ok=True)
+    sensors = sum(len(room.sensors) for room in scenario.make_rooms())
+    if reset or not csv_path.exists():
+        csv_path.write_text(",".join(FIELDS) + "\n", encoding="utf-8")
+    done = _minutes_written(csv_path, sensors)
+    events = scenario.events_payload()
+    delay = 60.0 / speed
+
+    for index, minute in enumerate(scenario.run()):
+        if index < done:
+            continue  # already in the file from an earlier, interrupted run
+        if delay > 0.001:
+            time.sleep(delay)
+        # One write per minute, so a reader rarely catches half a line.
+        with csv_path.open("a", encoding="utf-8", newline="") as stream:
+            stream.write(_lines(minute))
+        now = minute[0]["time"]
+        _write_events(csv_path, [e for e in events if e["time"] <= now])
+        if delay > 0.001:
+            clock = datetime.fromisoformat(now).astimezone(scenario.start.tzinfo)
+            print(f"{scenario.key} {clock:%H:%M}: {len(minute)} readings")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--path", type=Path, default=LIVE_PATH)
-    parser.add_argument("--interval", type=float, default=2.0, help="seconds per tick")
-    parser.add_argument("--ticks", type=int, default=0, help="0 means run until Ctrl+C")
-    parser.add_argument("--reset", action="store_true", help="copy the fixture again")
-    parser.add_argument("--seed", type=int, default=None)
+    parser.add_argument("--list", action="store_true", help="show the scenarios")
+    parser.add_argument("--write-all", action="store_true", help="regenerate data/scenarios/")
+    parser.add_argument("--scenario", choices=sorted(SCENARIOS))
+    parser.add_argument("--speed", type=float, default=60.0,
+                        help="simulated minutes per real minute (default 60)")
+    parser.add_argument("--reset", action="store_true", help="start the live file again")
     args = parser.parse_args()
 
-    path: Path = args.path
-    if args.reset or not path.exists():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(FIXTURE, path)
-        print(f"Started {path} from {FIXTURE.name}")
-
-    rng = random.Random(args.seed)
-    tick = 0
-    try:
-        while args.ticks == 0 or tick < args.ticks:
-            time.sleep(args.interval)
-            # The file is the source of truth: if someone reset or edited it, continue
-            # from what is there now instead of from values remembered in memory.
-            rows = next_rows(latest_by_series(read_csv(path)), rng)
-            append_rows(path, rows)
-            tick += 1
-            print(f"{rows[0]['time']}: appended {len(rows)} readings")
-    except KeyboardInterrupt:
-        print("Stopped.")
-    # Re-reading through the normal reader proves every appended line is valid.
-    print(f"{path} now holds {len(read_csv(path))} valid readings.")
+    if args.list:
+        for key, scenario in SCENARIOS.items():
+            print(f"{key:16} {scenario.title}")
+    elif args.write_all:
+        for key, scenario in SCENARIOS.items():
+            path = SCENARIO_DIR / f"{key}.csv"
+            print(f"{path.relative_to(HERE).as_posix()}: {write_scenario(scenario, path)} readings")
+    elif args.scenario:
+        path = LIVE_DIR / f"{args.scenario}.csv"
+        print(f"Replaying {args.scenario} into {path.relative_to(HERE).as_posix()} "
+              f"at {args.speed:g}x. Ctrl+C to stop.")
+        try:
+            replay(SCENARIOS[args.scenario], path, args.speed, args.reset)
+            print("Scenario finished.")
+        except KeyboardInterrupt:
+            print("Stopped; run again without --reset to continue.")
+    else:
+        parser.print_help()
 
 
 if __name__ == "__main__":

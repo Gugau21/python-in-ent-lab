@@ -157,5 +157,42 @@ class ScenarioTest(unittest.TestCase):
                                 (scenario.key, event))
 
 
+class SimulatorTest(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_write_scenario_reads_back(self):
+        from readers import read_csv
+        from scenarios import SCENARIOS, load_events
+        from simulate import write_scenario
+        scenario = SCENARIOS["kitchen_vent"]
+        path = self.dir / "kitchen_vent.csv"
+        count = write_scenario(scenario, path)
+        sensors = sum(len(room.sensors) for room in scenario.make_rooms())
+        self.assertEqual(count, scenario.minutes * sensors)
+        self.assertEqual(len(read_csv(path)), count)
+        self.assertEqual(load_events(path), scenario.events_payload())
+
+    def test_replay_reset_truncates(self):
+        from readers import read_csv
+        from scenarios import SCENARIOS
+        from simulate import replay
+        scenario = SCENARIOS["kitchen_vent"]
+        path = self.dir / "live.csv"
+        replay(scenario, path, speed=1e9, reset=True)
+        first = len(read_csv(path))
+        replay(scenario, path, speed=1e9, reset=True)
+        self.assertEqual(len(read_csv(path)), first)
+
+    def test_missing_events_file_is_empty(self):
+        from scenarios import load_events
+        self.assertEqual(load_events(self.dir / "nothing.csv"), [])
+
+
 if __name__ == "__main__":
     unittest.main()

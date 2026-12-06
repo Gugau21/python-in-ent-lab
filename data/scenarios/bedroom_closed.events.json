@@ -1,0 +1,17 @@
+[
+ {
+  "time": "2026-10-05T19:30:00+00:00",
+  "room": "bedroom",
+  "label": "Go to bed"
+ },
+ {
+  "time": "2026-10-05T19:30:00+00:00",
+  "room": "bedroom",
+  "label": "Window closed"
+ },
+ {
+  "time": "2026-10-06T04:00:00+00:00",
+  "room": "bedroom",
+  "label": "Get up"
+ }
+]

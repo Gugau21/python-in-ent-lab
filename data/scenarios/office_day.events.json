@@ -1,0 +1,22 @@
+[
+ {
+  "time": "2026-10-05T06:00:00+00:00",
+  "room": "office",
+  "label": "Arrive at work"
+ },
+ {
+  "time": "2026-10-05T12:00:00+00:00",
+  "room": "office",
+  "label": "Window open"
+ },
+ {
+  "time": "2026-10-05T12:40:00+00:00",
+  "room": "office",
+  "label": "Window closed"
+ },
+ {
+  "time": "2026-10-05T15:00:00+00:00",
+  "room": "office",
+  "label": "Go home"
+ }
+]
