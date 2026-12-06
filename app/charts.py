@@ -31,6 +31,15 @@ ZONES: dict[str, list[tuple[float, float, str, str]]] = {
 NON_NEGATIVE = {"co2", "smoke", "pm25", "humidity", "vpd"}
 
 
+MAX_POINTS = 720  # per line; a day at one point per 2 minutes still looks continuous
+
+
+def thin(frame: pd.DataFrame, limit: int = MAX_POINTS) -> pd.DataFrame:
+    """Every n-th row, so long series stay light in the browser (display only)."""
+    step = max(1, -(-len(frame) // limit))
+    return frame.iloc[::step]
+
+
 @dataclass(frozen=True)
 class Line:
     label: str
@@ -59,8 +68,9 @@ def metric_chart(lines: list[Line], metric: str, events: list[dict],
         if line.frame.empty:
             continue
         values.extend(line.frame["value"].tolist())
+        shown = thin(line.frame)
         fig.add_trace(go.Scatter(
-            x=line.frame["time"], y=line.frame["value"], name=line.label, mode="lines",
+            x=shown["time"], y=shown["value"], name=line.label, mode="lines",
             line={"color": line.colour, "width": 2, "dash": line.dash},
             hovertemplate=f"%{{y:.1f}} {unit}<extra>{line.label}</extra>"))
     if not values:

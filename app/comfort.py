@@ -10,7 +10,7 @@ import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 
-from app.charts import BLUE, ORANGE, OUTDOOR_GREY, style
+from app.charts import BLUE, ORANGE, OUTDOOR_GREY, style, thin
 
 # (low, high, name, colour) in kPa; colours are the reference palette, translucent.
 VPD_BANDS = [
@@ -84,17 +84,18 @@ def vpd_heatmap(points: list[tuple[str, pd.DataFrame, str]], every: int = 5,
                              "font": {"size": 15}, "x": 0, "y": 0.98},
                       xaxis_title="Temperature (°C)", hovermode="closest")
     fig = style(fig, "Humidity (%)", height)
-    fig.update_layout(hovermode="closest", xaxis_title="Temperature (°C)")
+    fig.update_layout(hovermode="closest", xaxis_title="Temperature (°C)",
+                      legend={"orientation": "h", "y": -0.14, "x": 0})
     fig.update_xaxes(range=[13.5, 30.5], showgrid=False)
     fig.update_yaxes(range=[17.5, 92.5], showgrid=False)
     return fig
 
 
-def indoor_outdoor(frame: pd.DataFrame, events: list[dict] | None = None,
-                   height: int = 360) -> go.Figure:
+def indoor_outdoor(frame: pd.DataFrame, height: int = 360) -> go.Figure:
     """Indoor average with the coldest-to-warmest room band, against outdoor."""
     temps = frame[frame["metric"] == "temperature"]
     table = temps.pivot_table(index="time", columns="room", values="value")
+    table = thin(table)
     indoor = table.drop(columns=["balcony"], errors="ignore")
     fig = go.Figure()
     if not indoor.empty:
@@ -115,10 +116,6 @@ def indoor_outdoor(frame: pd.DataFrame, events: list[dict] | None = None,
             fig.add_hline(y=0, line_dash="dash", line_color=OUTDOOR_GREY, line_width=1,
                           annotation_text="0 °C, freezing", annotation_position="top left",
                           annotation_font={"size": 11, "color": OUTDOOR_GREY})
-    for event in events or []:
-        moment = pd.Timestamp(event["time"]).tz_convert(table.index.tz) if len(table) else None
-        if moment is not None:
-            fig.add_vline(x=moment, line_dash="dot", line_width=1, line_color=OUTDOOR_GREY)
     fig.update_layout(title={"text": "Temperature: indoors vs outdoors", "font": {"size": 15},
                              "x": 0, "y": 0.98})
     return style(fig, "°C", height)

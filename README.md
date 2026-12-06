@@ -1,29 +1,60 @@
 # Your room-sensor project — completed reference solution
 
-## Live dashboard (uv + Streamlit)
+## Smart-flat dashboard (uv + Streamlit)
 
 The dashboard and its tooling are managed with [uv](https://docs.astral.sh/uv/).
 `pyproject.toml` lists Streamlit and Plotly; ruff and ty are dev tools.
 
 ```bash
-uv sync                               # create .venv and install everything
-uv run simulate.py                    # terminal 1: append new readings every 2 s
-uv run streamlit run dashboard.py     # terminal 2: open http://localhost:8501
+uv sync                                   # create .venv and install everything
+uv run streamlit run dashboard.py         # open http://localhost:8501
 ```
 
-`simulate.py` copies `data/readings.csv` to `output/live/readings.csv` once and
-then appends one new minute of readings (every station, every metric) per tick.
-The dashboard re-reads the chosen file every few seconds, so new rows appear on
-their own. Use the sidebar to pick a series and move the calibration `scale` /
-`offset` sliders; the chart shows raw and calibrated values side by side and the
-summary table is recalculated with the same `process_readings` used by `run.py`.
-If the file is broken (try `data/broken.csv`), the page shows the parser's error.
-Starting values can come from the URL, for example
-`http://localhost:8501/?file=data/readings.csv&metric=humidity&scale=1.05&offset=1.5`.
+### The flat and its stories
+
+`home.py` models a small flat as classes: `Sensor`, `Outdoor` and a `Room` base
+class with `Office`, `Bedroom`, `Kitchen` (adds smoke density) and `Balcony`
+(adds pressure and PM2.5; it measures the outdoor air). Every simulated minute a
+room updates its state with simple air physics (people breathe out CO2, windows
+exchange air with outdoors, radiators heat, a stove adds heat, steam and smoke)
+and reports readings in the record format from `DATA_CONTRACT.md`. The contract
+now also accepts `co2` (ppm), `smoke` (% obs/m) and `pm25` (µg/m³).
+
+`scenarios.py` drives the rooms with timed events:
+
+| Scenario | Story |
+|---|---|
+| `office_day` | Window closed all day: CO2 passes 1400 ppm before lunch; opening the window at 15:00 clears it. |
+| `bedroom_closed` / `bedroom_ajar` | The same night with the window closed vs ajar. |
+| `kitchen_no_vent` / `kitchen_vent` | Cooking with no ventilation (hot, steamy, smoky) vs window ajar and hood on. |
+| `weather_front` | The barometer falls first; then cold and dust arrive, and airing the flat chills every room. |
+
+The generated files live in `scenario_data/` (outside `data/`, which keeps the
+course fixtures). Regenerate them exactly with `uv run simulate.py --write-all`.
+
+### Pages
+
+- **Scenarios**: each story with its events marked on every chart, comfort
+  bands (CO2, smoke alarm, WHO PM2.5, temperature) and the two variants of a
+  comparison on one chart. A **Comfort** section shows the vapour-pressure
+  deficit (VPD) map with each room's readings as zoomable dots, VPD over time
+  and indoor vs outdoor temperature.
+- **Live**: follows a replay as it grows. In a second terminal:
+
+  ```bash
+  uv run simulate.py --list                                   # scenario keys
+  uv run simulate.py --scenario office_day --speed 60 --reset  # 1 simulated minute per second
+  ```
+
+  Without `--reset` an interrupted replay continues where the file ends.
+- **Calibration**: the course's `process_readings` on any file, with `scale` /
+  `offset` sliders; a broken file (try `data/broken.csv`) shows the parser's
+  error. Starting values can come from the URL, e.g.
+  `http://localhost:8501/calibration?file=data/readings.csv&scale=1.05&offset=1.5`.
 
 ```bash
-uv run ruff check .                   # lint
-uv run ty check                       # type check
+uv run ruff check .                       # lint
+uv run ty check                           # type check
 uv run python -m unittest discover -s checks -p "*.py"
 ```
 
