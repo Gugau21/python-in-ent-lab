@@ -83,12 +83,12 @@
 
 ### Task 4: Simulator CLI
 
-**Files:** Rewrite `simulate.py`; Create `data/scenarios/*.csv`, `data/scenarios/*.events.json`; Test: `checks/test_home.py`
+**Files:** Rewrite `simulate.py`; Create `scenario_data/*.csv`, `scenario_data/*.events.json`; Test: `checks/test_home.py`
 
 **Interfaces (produces):**
 - `write_scenario(scenario: Scenario, csv_path: Path) -> int` writes the full CSV and `<stem>.events.json` beside it, and returns the row count.
 - `replay(scenario: Scenario, csv_path: Path, speed: float, reset: bool) -> None` writes the header (truncating when `reset` or the file is missing), then appends one minute per `60 / speed` seconds, rewriting the events file with the events already reached.
-- CLI: `uv run simulate.py --write-all` writes to `data/scenarios/`. `uv run simulate.py --scenario office_day --speed 60 [--reset]` writes to `output/live/office_day.csv`. `--list` prints keys and titles.
+- CLI: `uv run simulate.py --write-all` writes to `scenario_data/`. `uv run simulate.py --scenario office_day --speed 60 [--reset]` writes to `output/live/office_day.csv`. `--list` prints keys and titles.
 - `load_events(csv_path: Path) -> list[dict]` (in `scenarios.py`) returns `[]` when the events file is missing.
 
 - [ ] Tests (temp dirs): `test_write_scenario_reads_back` (`read_csv` returns `minutes × sensors` records); `test_replay_reset_truncates` (two runs with `speed=1e9`, `reset=True` → same row count as one run); `test_missing_events_file_is_empty`.

@@ -1,7 +1,7 @@
 """Generate scenario data: whole files for the Scenarios page, or a live replay.
 
     uv run simulate.py --list                         # what can be played
-    uv run simulate.py --write-all                    # regenerate data/scenarios/
+    uv run simulate.py --write-all                    # regenerate scenario_data/
     uv run simulate.py --scenario office_day          # live, 60x speed (1 minute/s)
     uv run simulate.py --scenario bedroom_closed --speed 300 --reset
 
@@ -22,7 +22,7 @@ from records import FIELDS
 from scenarios import SCENARIOS, Scenario
 
 HERE = Path(__file__).resolve().parent
-SCENARIO_DIR = HERE / "data" / "scenarios"
+SCENARIO_DIR = HERE / "scenario_data"
 LIVE_DIR = HERE / "output" / "live"
 
 
@@ -34,7 +34,7 @@ def _lines(readings: list[dict]) -> str:
 
 def _write_events(csv_path: Path, events: list[dict]) -> None:
     csv_path.with_suffix(".events.json").write_text(
-        json.dumps(events, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+        json.dumps(events, indent=1, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
 
 
 def write_scenario(scenario: Scenario, csv_path: Path) -> int:
@@ -61,7 +61,7 @@ def replay(scenario: Scenario, csv_path: Path, speed: float, reset: bool) -> Non
     csv_path.parent.mkdir(parents=True, exist_ok=True)
     sensors = sum(len(room.sensors) for room in scenario.make_rooms())
     if reset or not csv_path.exists():
-        csv_path.write_text(",".join(FIELDS) + "\n", encoding="utf-8")
+        csv_path.write_text(",".join(FIELDS) + "\n", encoding="utf-8", newline="\n")
     done = _minutes_written(csv_path, sensors)
     events = scenario.events_payload()
     delay = 60.0 / speed
@@ -84,7 +84,7 @@ def replay(scenario: Scenario, csv_path: Path, speed: float, reset: bool) -> Non
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--list", action="store_true", help="show the scenarios")
-    parser.add_argument("--write-all", action="store_true", help="regenerate data/scenarios/")
+    parser.add_argument("--write-all", action="store_true", help="regenerate scenario_data/")
     parser.add_argument("--scenario", choices=sorted(SCENARIOS))
     parser.add_argument("--speed", type=float, default=60.0,
                         help="simulated minutes per real minute (default 60)")

@@ -1,7 +1,7 @@
 """Stories for the flat: timed events drive the rooms, the rooms produce readings.
 
 Each Scenario is deterministic for its seed, so the committed files in
-data/scenarios/ can be regenerated exactly with `uv run simulate.py --write-all`.
+scenario_data/ can be regenerated exactly with `uv run simulate.py --write-all`.
 """
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
