@@ -4,8 +4,8 @@ Run: python run_finite.py
 Start here before moving to the configuration-based run.py. No config file is read.
 """
 import logging
-import sys
 from pathlib import Path
+import sys
 
 from analysis import explore_data, extended_summary, select_series, summarise_by_series
 from calibration import calibrate_reading

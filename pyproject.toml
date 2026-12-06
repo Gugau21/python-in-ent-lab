@@ -1,0 +1,36 @@
+[project]
+name = "room-sensor-lab"
+version = "0.1.0"
+description = "Room-sensor lab: finite processing plus a Streamlit dashboard"
+requires-python = ">=3.12"
+dependencies = [
+    "plotly>=7.2.0",
+    "streamlit>=1.68.0",
+]
+
+[dependency-groups]
+dev = [
+    "ruff>=0.17.6",
+    "ty>=1.2.0",
+]
+
+[tool.uv]
+# A folder of modules, not an installable package.
+package = false
+
+[tool.ruff]
+line-length = 120
+# Code is linted, not auto-formatted: the course files keep their own layout.
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+# The course code keeps Optional/Union and timezone.utc on purpose (see README).
+ignore = ["UP007", "UP017", "UP045"]
+
+[tool.ruff.lint.isort]
+# Matches the existing style: plain and "from" imports sorted together by module.
+force-sort-within-sections = true
+
+[tool.ty.src]
+# The checks pass wrongly typed values on purpose to test validation.
+exclude = ["checks"]
