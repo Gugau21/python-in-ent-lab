@@ -33,3 +33,6 @@ Thumbs.db
 
 # Do NOT add broad rules such as *.csv, *.json, data/, config/, or checks/.
 # Your fixtures, example configuration, and tests are part of the project.
+
+# The simulator recreates these files on every run.
+/live/

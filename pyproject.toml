@@ -1,0 +1,17 @@
+[project]
+name = "room-sensors"
+version = "0.1.0"
+description = "Room-sensor lab project: simulated live readings and a Streamlit dashboard"
+requires-python = ">=3.12"
+dependencies = [
+    "streamlit>=1.40",
+    "plotly>=5.24",
+    "pandas>=2.2",
+    "numpy>=2.0",
+]
+
+[tool.uv]
+package = false
+
+[dependency-groups]
+dev = ["ruff", "ty"]

@@ -1,5 +1,35 @@
 # Your room-sensor project — completed reference solution
 
+## Live dashboard (Streamlit)
+
+Two processes share the files in `live/`: a simulator writes readings, the
+dashboard reads them. Run each in its own terminal:
+
+```bash
+uv run simulate.py                 # writes live/readings.jsonl, events.jsonl, status.json
+uv run streamlit run app.py        # opens the dashboard (URL is printed)
+```
+
+Simulator options (`uv run simulate.py --help`):
+
+| Option | Meaning |
+|---|---|
+| `--scenario workday` | the story day (default): stuffy bedroom at night, CO₂ build-up in the office, window opened at 11:40, a burnt pan at 13:15, a steamy dinner without the hood, a storm front in the evening |
+| `--scenario normal` | ordinary live data: good ventilation habits, calm weather |
+| `--speed 60` | simulated seconds per real second (default 60: one minute per second) |
+| `--start 2026-12-07T11:00` | when the live part starts; 36 hours of history are written first |
+| `--seed 42` | the same seed and arguments give byte-identical readings |
+| `--speed 0 --hours 24` | write a finished day as fast as possible |
+
+The flat: **Office**, **Bedroom** (temperature, humidity, CO₂), **Kitchen** (+ smoke
+density), **Balcony** (outdoor: + pressure, PM2.5). The physics is a small
+well-mixed-room model in `home/simulation.py`; the day plans are plain data in
+`home/scenarios.py`. Dashboard pages: current values with sparklines, room plan,
+every metric over time with zones and story events, barometer with 3-hour change,
+VPD comfort heatmap/timeline, and a data table with CSV export.
+
+---
+
 > **Git iteration:** start with [GIT_START_HERE.md](GIT_START_HERE.md).
 > This copy adds Git settings and student-facing guides; the Python code is
 > unchanged. No `.git` history or remote is bundled. For your own unfinished
