@@ -40,7 +40,7 @@ class HomeModelTest(unittest.TestCase):
         office = Office()
         office.people = 1
         self.run_steps(office, 120)
-        self.assertGreater(office.co2, 1200)
+        self.assertGreater(office.co2, 1000)
 
     def test_opening_window_drops_co2(self):
         from home import Office
@@ -91,6 +91,70 @@ class HomeModelTest(unittest.TestCase):
         metrics = {s.metric for s in Balcony().sensors}
         self.assertEqual(metrics, {"temperature", "humidity", "co2", "pressure", "pm25"})
         self.assertIn("smoke", {s.metric for s in Kitchen().sensors})
+
+
+def _series(key: str, room: str, metric: str) -> list[tuple]:
+    """(local datetime, value) pairs for one series of one scenario."""
+    from datetime import datetime
+
+    from scenarios import SCENARIOS
+    scenario = SCENARIOS[key]
+    zone = scenario.start.tzinfo
+    return [(datetime.fromisoformat(r["time"]).astimezone(zone), r["value"])
+            for minute in scenario.run() for r in minute
+            if r["room"] == room and r["metric"] == metric]
+
+
+def _at(series: list[tuple], clock: str) -> float:
+    return next(v for t, v in series if t.strftime("%H:%M") == clock)
+
+
+def _between(series: list[tuple], start: str, end: str) -> list[float]:
+    return [v for t, v in series if start <= t.strftime("%H:%M") < end]
+
+
+class ScenarioTest(unittest.TestCase):
+    def test_same_seed_same_output(self):
+        from scenarios import SCENARIOS
+        scenario = SCENARIOS["office_day"]
+        self.assertEqual(list(scenario.run()), list(scenario.run()))
+
+    def test_comparison_pairs_share_span(self):
+        from scenarios import COMPARISONS, SCENARIOS
+        for first, second in COMPARISONS.values():
+            a, b = SCENARIOS[first], SCENARIOS[second]
+            self.assertEqual((a.start, a.minutes), (b.start, b.minutes))
+
+    def test_office_day_story(self):
+        co2 = _series("office_day", "office", "co2")
+        self.assertGreater(max(_between(co2, "09:00", "15:00")), 1400)
+        self.assertLess(_at(co2, "15:30"), 900)
+
+    def test_bedroom_closed_worse_than_ajar(self):
+        from statistics import fmean
+        closed = fmean(_between(_series("bedroom_closed", "bedroom", "co2"), "02:00", "07:00"))
+        ajar = fmean(_between(_series("bedroom_ajar", "bedroom", "co2"), "02:00", "07:00"))
+        self.assertGreater(closed, 1400)
+        self.assertLess(ajar, 1000)
+
+    def test_kitchen_vent_clears_smoke(self):
+        no_vent = _at(_series("kitchen_no_vent", "kitchen", "smoke"), "19:45")
+        vent = _at(_series("kitchen_vent", "kitchen", "smoke"), "19:45")
+        self.assertLess(vent, no_vent / 4)
+
+    def test_weather_front_pressure_falls(self):
+        pressure = _series("weather_front", "balcony", "pressure")
+        self.assertGreater(_at(pressure, "07:00") - _at(pressure, "17:00"), 10)
+
+    def test_every_event_lies_inside_its_scenario(self):
+        from datetime import datetime, timedelta
+
+        from scenarios import SCENARIOS
+        for scenario in SCENARIOS.values():
+            end = scenario.start + timedelta(minutes=scenario.minutes)
+            for event in scenario.events_payload():
+                self.assertTrue(scenario.start <= datetime.fromisoformat(event["time"]) < end,
+                                (scenario.key, event))
 
 
 if __name__ == "__main__":

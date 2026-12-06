@@ -11,12 +11,12 @@ import random
 from records import UNITS
 
 # Air changes per hour for each window position; a kitchen hood adds to it.
-AIR_CHANGES = {"closed": 0.3, "ajar": 2.0, "open": 6.0}
+AIR_CHANGES = {"closed": 0.5, "ajar": 2.0, "open": 6.0}
 HOOD_AIR_CHANGES = 8.0
 # One seated or sleeping adult breathes out about 0.3 litres of CO2 per minute.
 CO2_LITRES_PER_PERSON_MINUTE = 0.3
-HEATING_GAIN = 0.05  # how strongly a radiator pulls toward its target, per minute
-COOKING_HEAT = 0.12  # degrees per minute from a stove in use
+HEATING_GAIN = 0.15  # how strongly a radiator pulls toward its target, per minute
+COOKING_HEAT = 0.25  # degrees per minute from a stove in use
 COOKING_SMOKE = 0.35  # % obs/m per minute while cooking
 COOKING_STEAM = 0.15  # % relative humidity per minute while cooking
 PERSON_HEAT = 0.004
@@ -75,8 +75,15 @@ class Room:
 
     def air_exchange(self) -> float:
         """Fraction of the room's air replaced with outdoor air in one minute."""
-        changes = AIR_CHANGES[self.window] + (HOOD_AIR_CHANGES if self.hood else 0.0)
-        return changes / 60.0
+        return AIR_CHANGES[self.window] / 60.0
+
+    def exhaust(self) -> float:
+        """Fraction of air carrying smoke and steam away; a hood adds to the window.
+
+        The hood's make-up air comes from the rest of the flat, so it removes smoke
+        and steam without chilling the room the way an open window does.
+        """
+        return self.air_exchange() + (HOOD_AIR_CHANGES / 60.0 if self.hood else 0.0)
 
     def step(self, outdoor: Outdoor) -> None:
         """Advance the room by one minute."""
@@ -95,13 +102,14 @@ class Room:
 
         # Cold outdoor air holds little water; once warmed indoors it is drier.
         indoor_equivalent = 0.6 * outdoor.humidity
-        self.humidity += k * (indoor_equivalent - self.humidity) + PERSON_MOISTURE * self.people
+        self.humidity += (self.exhaust() * (indoor_equivalent - self.humidity)
+                          + PERSON_MOISTURE * self.people)
         if self.cooking:
             self.humidity += COOKING_STEAM
         self.humidity = min(100.0, max(0.0, self.humidity))
 
         self.smoke = max(0.0, self.smoke + (COOKING_SMOKE if self.cooking else 0.0)
-                         - k * self.smoke)
+                         - self.exhaust() * self.smoke)
         self.pm25 += k * (outdoor.pm25 - self.pm25)
         self.pressure = outdoor.pressure
 
