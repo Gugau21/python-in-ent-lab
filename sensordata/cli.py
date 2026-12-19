@@ -1,4 +1,4 @@
-"""Command line: ``uv run generate.py --help``."""
+"""Command line: ``python generate.py --help``."""
 import argparse
 import sys
 import time
@@ -38,11 +38,11 @@ def build_parser() -> argparse.ArgumentParser:
         prog="generate.py",
         description="Generate simulated smart-home sensor data (4 rooms, 14 streams, one reading per minute).",
         epilog="Examples:\n"
-               "  uv run generate.py                         # last 30 days up to now\n"
-               "  uv run generate.py --days 90 --every 5     # 3 months, a reading every 5 min\n"
-               "  uv run generate.py --end 2026-12-20T20:00  # ends at the slides' 'now'\n"
-               "  uv run generate.py --live                  # 30 days, then keep adding readings in real time\n"
-               "  uv run generate.py --live --speed 60       # live, one simulated minute per second\n",
+               "  python generate.py                         # last 30 days up to now\n"
+               "  python generate.py --days 90 --every 5     # 3 months, a reading every 5 min\n"
+               "  python generate.py --end 2026-12-20T20:00  # ends at the slides' 'now'\n"
+               "  python generate.py --live                  # 30 days, then keep adding readings in real time\n"
+               "  python generate.py --live --speed 60       # live, one simulated minute per second\n",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("--days", type=float, default=30.0, help="days of history (default 30)")
@@ -80,7 +80,7 @@ def main(argv: list[str] | None = None) -> int:
     ticks = paced(ticks, live_from=end, speed=args.speed) if args.live else until(ticks, end)
 
     metadata = {
-        "generator": "sensordata (uv run generate.py)",
+        "generator": "sensordata (python generate.py)",
         "seed": args.seed,
         "start": start.isoformat(),
         "end": None if args.live else end.isoformat(),
@@ -99,7 +99,6 @@ def main(argv: list[str] | None = None) -> int:
         if not args.live or tick.time < end:
             return
         writer.flush()
-        writer.write_latest()
         if not went_live:
             went_live = True
             print(f"History done ({writer.count - 1} readings per stream) in {time.monotonic() - clock:.1f} s. "

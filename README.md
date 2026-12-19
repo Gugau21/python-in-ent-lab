@@ -1,29 +1,13 @@
-# Smart home: simulated sensor data
-
-Our flat has 4 rooms and 14 sensors (office, bedroom, kitchen, balcony). The
-generator simulates them minute by minute and writes files the dashboard reads:
-
-```bash
-uv run generate.py          # 30 days of readings -> generated/
-uv run generate.py --live   # ... and keep adding new readings in real time
-```
-
-```python
-from sensordata import load
-wide, now, events = load.wide(), load.latest(), load.events()
-```
-
-Everything about the data (files, columns, zones, the story day from our slides,
-Streamlit example) is in **[docs/DATA_GENERATOR.md](docs/DATA_GENERATOR.md)**.
-
----
-
 # Your room-sensor project — completed reference solution
 
 > **Git iteration:** start with [GIT_START_HERE.md](GIT_START_HERE.md).
 > This copy adds Git settings and student-facing guides; the Python code is
 > unchanged. No `.git` history or remote is bundled. For your own unfinished
 > project, use the separate Git-files add-on instead of replacing your code.
+
+> **Smart-home sensor data:** `python generate.py` writes simulated readings
+> (4 rooms, 14 streams, one per minute) to `generated/`. See
+> [docs/DATA_GENERATOR.md](docs/DATA_GENERATOR.md).
 
 This is the solved companion to **room_sensor_backbone_annotation_fix**. All tasks
 from the finite-data assignment and Extension 1 are implemented. The small folder

@@ -1,22 +1,19 @@
 """Checks for the smart-home data generator (sensordata/ and generate.py).
 
-Run with the other checks:  uv run python -m unittest discover -s checks -p "*.py" -v
+Run with the other checks:  python -m unittest discover -s checks -p "*.py" -v
 """
 import csv
 import itertools
 import json
+import math
 import tempfile
 import unittest
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from readers import read_csv
-from records import parse_record
-from sensordata import COLUMNS, ROOMS, STREAMS, records, simulate, until, zone_for
-from sensordata.catalog import pressure_tendency
+from sensordata import COLUMNS, METRICS, ROOMS, STREAMS, records, simulate, until
 from sensordata.cli import main, story_day_for
-from sensordata.files import write_dataset
-from sensordata.physics import vpd_kpa
+from sensordata.files import LONG_FIELDS, write_dataset
 from sensordata.stream import paced
 
 CET = timezone(timedelta(hours=1))
@@ -28,6 +25,11 @@ def at(day: date, text: str) -> datetime:
     return datetime(day.year, day.month, day.day, hours, minutes, tzinfo=CET)
 
 
+def vpd_kpa(temp_c: float, rh_percent: float) -> float:
+    """Vapour-pressure deficit (Tetens), only to check the story day's tuning."""
+    return 0.6108 * math.exp(17.27 * temp_c / (temp_c + 237.3)) * (1.0 - rh_percent / 100.0)
+
+
 class CatalogTests(unittest.TestCase):
     def test_four_rooms_fourteen_streams_like_the_slides(self):
         self.assertEqual(list(ROOMS), ["office", "bedroom", "kitchen", "balcony"])
@@ -35,23 +37,6 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual([len(r.metrics) for r in ROOMS.values()], [3, 3, 4, 4])
         self.assertNotIn("co2", ROOMS["balcony"].metrics)
         self.assertEqual(ROOMS["kitchen"].metrics[-1], "smoke")
-
-    def test_zones_give_the_status_words_of_slide_5(self):
-        self.assertEqual(zone_for("co2", 1380).advice, "Open window soon")
-        self.assertEqual(zone_for("co2", 2110).label, "Unacceptable")
-        self.assertEqual((zone_for("pm25", 92).label, zone_for("pm25", 92).level), ("Bad", "act"))
-        self.assertEqual(zone_for("pm25", 12.9).label, "Very good")
-        self.assertEqual(zone_for("smoke", 7.1).label, "Warning")
-        self.assertEqual(zone_for("smoke", 8.0).label, "Alarm")
-        self.assertEqual(zone_for("humidity", 28).label, "Air too dry")
-        self.assertEqual(zone_for("vpd", 1.90).label, "Too dry")
-        self.assertEqual(zone_for("vpd", 0.65).label, "Too damp")
-        self.assertEqual(pressure_tendency(-4.0).advice, "Rain likely")
-
-    def test_outdoor_temperature_and_humidity_have_no_zone(self):
-        self.assertIsNone(zone_for("temperature", 3.1, room="balcony"))
-        self.assertIsNone(zone_for("humidity", 86, room="balcony"))
-        self.assertEqual(zone_for("temperature", 22.6, room="office").label, "Comfortable")
 
 
 class StreamTests(unittest.TestCase):
@@ -82,13 +67,16 @@ class StreamTests(unittest.TestCase):
         ticks = list(until(simulate(self.START), self.START + timedelta(hours=2)))
         self.assertEqual(len(ticks), 120)
 
-    def test_records_follow_the_data_contract(self):
+    def test_records_have_the_data_contract_columns(self):
         ticks = itertools.islice(simulate(self.START), 30)
         rows = list(records(ticks))
         self.assertEqual(len(rows), 30 * 14)
         for row in rows:
-            parsed = parse_record(row)  # raises on anything outside DATA_CONTRACT.md
-            self.assertEqual(parsed["sensor_id"], ROOMS[row["room"]].sensor_id)
+            self.assertEqual(tuple(row), LONG_FIELDS)
+            self.assertEqual(row["sensor_id"], ROOMS[row["room"]].sensor_id)
+            self.assertEqual(row["unit"], METRICS[row["metric"]].unit)
+            self.assertTrue(math.isfinite(row["value"]))
+            self.assertIsNotNone(datetime.fromisoformat(row["time"]).utcoffset())
 
     def test_values_stay_physically_plausible_in_winter_and_summer(self):
         low = dict.fromkeys(COLUMNS, float("inf"))
@@ -165,7 +153,7 @@ class StoryDayTests(unittest.TestCase):
 
     def test_scenario_1_smog_and_falling_pressure_at_20(self):
         pm = self.value("20:00", "balcony_pm25")
-        self.assertEqual(zone_for("pm25", pm).label, "Bad")
+        self.assertTrue(75 <= pm < 110, pm)  # "Bad" on the Polish air quality index (slide 8)
         self.assertGreater(pm, self.value("16:00", "balcony_pm25"))
         pressure = self.value("20:00", "balcony_pressure")
         self.assertTrue(1001 <= pressure <= 1005, pressure)
@@ -173,7 +161,7 @@ class StoryDayTests(unittest.TestCase):
 
     def test_heated_bedroom_is_too_dry_in_the_evening(self):
         kpa = vpd_kpa(self.value("20:00", "bedroom_temperature"), self.value("20:00", "bedroom_humidity"))
-        self.assertEqual(zone_for("vpd", kpa).label, "Too dry")
+        self.assertGreater(kpa, 1.8)  # above the 20-24 °C / 40-60 % comfort box (slide 12)
 
     def test_story_events_are_labelled(self):
         labels = {(e.time.strftime("%H:%M"), e.label) for t in self.ticks for e in t.events
@@ -206,14 +194,15 @@ class FileTests(unittest.TestCase):
     def test_every_file_is_written(self):
         names = {p.name for p in self.folder.iterdir()}
         self.assertEqual(names, {"readings.csv", "readings_wide.csv", "readings.jsonl", "events.csv",
-                                 "latest.json", "metadata.json"})
+                                 "metadata.json"})
         self.assertEqual(self.rows, 24 * 12)
 
-    def test_long_csv_reads_with_the_lab_reader(self):
-        readings = read_csv(self.folder / "readings.csv")
-        self.assertEqual(len(readings), 24 * 12 * 14)
-        self.assertEqual({r["metric"] for r in readings},
-                         {"temperature", "humidity", "co2", "smoke", "pressure", "pm25"})
+    def test_long_csv_has_one_reading_per_row(self):
+        with (self.folder / "readings.csv").open(encoding="utf-8") as stream:
+            rows = list(csv.DictReader(stream))
+        self.assertEqual(len(rows), 24 * 12 * 14)
+        self.assertEqual(tuple(rows[0]), LONG_FIELDS)
+        self.assertEqual({r["metric"] for r in rows}, set(METRICS))
 
     def test_wide_csv_has_one_column_per_stream(self):
         with (self.folder / "readings_wide.csv").open(encoding="utf-8") as stream:
@@ -222,36 +211,18 @@ class FileTests(unittest.TestCase):
         self.assertEqual(len(rows), 1 + 24 * 12)
         self.assertEqual(rows[1][0], "2026-12-17T00:00:00+01:00")
 
-    def test_latest_json_has_values_and_status(self):
-        latest = json.loads((self.folder / "latest.json").read_text(encoding="utf-8"))
-        self.assertEqual(latest["time"], "2026-12-17T23:55:00+01:00")
-        self.assertEqual(len(latest["streams"]), 14)
-        pressure = next(s for s in latest["streams"] if s["metric"] == "pressure")
-        self.assertIn("change_3h", pressure)
-        self.assertEqual(set(latest["vpd"]), {"office", "bedroom", "kitchen"})
+    def test_events_csv_has_the_story_labels(self):
+        with (self.folder / "events.csv").open(encoding="utf-8") as stream:
+            rows = list(csv.DictReader(stream))
+        self.assertEqual(tuple(rows[0]), ("time", "room", "kind", "label"))
+        self.assertIn("Frying starts", {r["label"] for r in rows})
 
     def test_metadata_carries_the_catalog(self):
         meta = json.loads((self.folder / "metadata.json").read_text(encoding="utf-8"))
         self.assertEqual(meta["seed"], 42)
         self.assertEqual(len(meta["streams"]), 14)
-        self.assertEqual(meta["zones"]["co2"][-1]["high"], None)  # infinity is written as null
-
-    def test_pandas_loader(self):
-        try:
-            from sensordata import load
-        except ImportError:
-            self.skipTest("pandas is not installed: use `uv run`")
-        wide = load.wide(self.folder)
-        self.assertEqual(list(wide.columns), list(COLUMNS))
-        self.assertEqual(str(wide.index.tz), "UTC+01:00")
-        self.assertEqual(len(load.readings(self.folder)), 24 * 12 * 14)
-        self.assertIn("Frying starts", set(load.events(self.folder)["label"]))
-        self.assertEqual(len(load.latest(self.folder)), 14)
-        self.assertEqual(list(load.latest_vpd(self.folder)["room"]), ["office", "bedroom", "kitchen"])
-        self.assertIn("kitchen_vpd", load.with_vpd(wide).columns)
-        change = load.pressure_change_3h(wide)
-        self.assertTrue(change.iloc[:36].isna().all())  # nothing to compare with in the first 3 hours
-        self.assertEqual(load.status("co2", 1380)["status"], "Ventilate")
+        self.assertEqual(meta["metrics"]["pm25"]["unit"], "ug/m3")
+        self.assertEqual(list(meta["rooms"]), list(ROOMS))
 
     def test_command_line(self):
         out = Path(self.tmp.name) / "cli"

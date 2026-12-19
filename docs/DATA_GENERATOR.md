@@ -1,23 +1,21 @@
-# Smart-home sensor data: how to get it and how to use it
+# Smart-home sensor data generator
 
-This is the data side of our project: simulated readings from the flat in our
-presentation. **4 rooms, 14 sensors, one reading per minute**, as much history
-as you want, and a live mode that keeps adding new readings.
-
-If you build the dashboard or the charts, you need three things from this page:
-[make the data](#1-make-the-data), [read it](#2-read-it-in-python--streamlit),
-and [what is in it](#3-what-is-in-the-files).
+Simulated readings from the flat in our presentation. **4 rooms, 14 sensors,
+one reading per minute**, as much history as you want, and a live mode that
+keeps adding new readings. The generator writes files only; reading and
+analysing them is up to you.
 
 ## 1. Make the data
 
 ```bash
-uv run generate.py                  # last 30 days up to now, ~8 s, into generated/
-uv run generate.py --live           # the same, then a new reading every minute, forever
-uv run generate.py --live --speed 60   # live, but one simulated minute per second (demo)
+python generate.py                     # last 30 days up to now, ~8 s, into generated/
+python generate.py --live              # the same, then a new reading every minute, forever
+python generate.py --live --speed 60   # live, but one simulated minute per second (demo)
 ```
 
-The data is not in Git (`generated/` is ignored). Everyone makes their own copy
-with one command, and the same seed and arguments always give the same numbers.
+The generator uses only the standard library. The data is not in Git
+(`generated/` is ignored). Everyone makes their own copy with one command, and
+the same seed and arguments always give the same numbers.
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -37,131 +35,65 @@ Rough sizes: 30 days at one reading per minute is 43,200 rows in
 `--days 365 --every 5` is a whole year in about a minute.
 
 **For the presentation demo**, end the history at the slides' "now":
-`uv run generate.py --end 2026-12-20T20:00` (any date). The last values are then
-the ones on slides 5, 6 and 8: PM2.5 in the red "Bad" zone, pressure about
-1003 hPa and falling quickly, the heated bedroom too dry.
+`python generate.py --end 2026-12-20T20:00` (any date). The last values are then
+the ones on slides 5, 6 and 8: PM2.5 about 92 µg/m³, pressure about 1003 hPa
+and falling by more than 3 hPa in 3 hours, the heated bedroom at about 31 %
+humidity.
 
-## 2. Read it in Python / Streamlit
+## 2. What to know before writing a reader
 
-`sensordata.load` returns pandas DataFrames. You don't need to parse anything yourself.
-
-```python
-from sensordata import load
-
-wide = load.wide()        # index: time; columns: office_temperature, ..., balcony_pm25
-now = load.latest()       # one row per sensor: value, unit, min/max of last 24 h, status, level, advice
-events = load.events()    # time, room, kind, label: "Window opened", "Food burning!", ...
-vpd_now = load.latest_vpd()   # VPD (kPa) per indoor room with status
-long = load.readings()    # the DATA_CONTRACT.md format: one reading per row
-meta = load.metadata()    # seed, date range, story day, rooms, units and all zones
-```
-
-Useful helpers:
-
-```python
-wide = load.with_vpd(wide)              # adds office_vpd, bedroom_vpd, kitchen_vpd (kPa)
-change = load.pressure_change_3h(wide)  # barometer: hPa change over 3 hours
-load.status("co2", 1380)                # {'status': 'Ventilate', 'level': 'warn', 'advice': 'Open window soon'}
-load.status("pressure_change_3h", -4.2) # {'status': 'Falling quickly', 'level': 'warn', 'advice': 'Rain likely'}
-```
-
-The zones themselves (for chart bands) are in `sensordata.catalog`:
-
-```python
-from sensordata.catalog import ZONES, METRICS, ROOMS, SMOKE_ALARM
-
-for zone in ZONES["co2"]:            # Fine / Ventilate / Unacceptable
-    print(zone.low, zone.high, zone.label, zone.level)
-METRICS["pm25"].display_unit         # 'µg/m³'
-```
-
-A minimal Streamlit page (Streamlit and Plotly are not dependencies of this
-PR; add them with `uv add streamlit plotly` in your branch):
-
-```python
-import pandas as pd
-import plotly.express as px
-import streamlit as st
-from sensordata import load
-
-@st.cache_data(ttl=30)          # re-read every 30 s: picks up live data
-def data():
-    return load.wide(), load.latest(), load.events()
-
-wide, now, events = data()
-
-cols = st.columns(4)
-for i, row in now.iterrows():
-    cols[i % 4].metric(f"{row.column}", f"{row.value} {row.display_unit}", row.status or "")
-
-day = wide[wide.index > wide.index[-1] - pd.Timedelta("24h")]
-fig = px.line(day, y="office_co2")
-for zone in load.metadata()["zones"]["co2"]:
-    fig.add_hrect(y0=zone["low"], y1=zone["high"] or 2500, opacity=0.1, line_width=0)
-st.plotly_chart(fig)
-```
-
-In live mode the generator appends to the files every minute (or faster with
-`--speed`). Just re-read them: `load.wide()` drops a half-written last line, and
-`latest.json` is replaced atomically, so a reader never sees half a file.
+* `readings.csv` uses the six columns of [DATA_CONTRACT.md](../DATA_CONTRACT.md),
+  but it also contains the metrics `co2` (`ppm`), `smoke` (`%obs/m`) and `pm25`
+  (`ug/m3`). The current `records.parse_record` accepts only temperature,
+  humidity and pressure, so it rejects these rows until a reader handles them.
+* `value` is written with the metric's resolution (see the table below);
+  `time` is ISO 8601 with the timezone, e.g. `2026-12-17T18:34:00+01:00`.
+* In live mode the generator appends to the CSV files every simulated minute
+  and flushes after each one. A reader may still catch the last line half
+  written.
+* `metadata.json` is replaced in one step, so it is never half written.
 
 ## 3. What is in the files
 
 | File | One row is | Columns |
 |---|---|---|
-| `readings_wide.csv` | one minute | `time` + 14 columns, one per sensor (below). **Use this for charts.** |
-| `readings.csv` | one reading | `time, room, sensor_id, metric, value, unit` ([DATA_CONTRACT.md](../DATA_CONTRACT.md)) |
+| `readings.csv` | one reading | `time, room, sensor_id, metric, value, unit` |
+| `readings_wide.csv` | one minute | `time` + 14 columns, one per sensor (below) |
 | `events.csv` | one labelled moment | `time, room, kind, label` |
-| `latest.json` | | newest value of every sensor with status word, 24 h min/max, 3 h pressure change, VPD |
-| `metadata.json` | | how the data was made + rooms, metrics, units, zones |
-
-`time` is ISO 8601 with the timezone, e.g. `2026-12-17T18:34:00+01:00`.
+| `metadata.json` | | how the data was made (seed, range, story day, arguments) + rooms, metrics, units, streams |
+| `readings.jsonl` | one reading | the `readings.csv` rows as JSON Lines (only with `--jsonl`) |
 
 ### The 14 sensors (slides 2-3)
 
-| Room | Column | Unit | Typical range |
-|---|---|---|---|
-| Office | `office_temperature` | °C | 18-22 in winter, up to ~27 in summer |
-| | `office_humidity` | % | 25-45 in winter (heated air is dry), up to ~75 in summer |
-| | `office_co2` | ppm | 430 empty, up to ~1500 after hours of work |
-| Bedroom | `bedroom_temperature` | °C | 17-22 in winter, up to ~27 in summer |
-| | `bedroom_humidity` | % | 25-55 in winter, up to ~80 in summer |
-| | `bedroom_co2` | ppm | up to ~2100 after a night with the door shut |
-| Kitchen | `kitchen_temperature` | °C | 16-22 in winter, up to ~28 in summer |
-| | `kitchen_humidity` | % | 25-100, briefly (boiling pasta without the hood) |
-| | `kitchen_co2` | ppm | 430-1700 |
-| | `kitchen_smoke` | % obs/m (`%obs/m` in files) | ~0.05 clean, up to 7+ when food burns |
-| Balcony (outdoor) | `balcony_temperature` | °C | by season: about -6 to 30 |
-| | `balcony_humidity` | % | 50-100 |
-| | `balcony_pressure` | hPa | 1000-1025, dips when a front passes |
-| | `balcony_pm25` | µg/m³ (`ug/m3` in files) | 3-110, smog on winter evenings |
+| Room | Column | Unit | Decimals | Typical range |
+|---|---|---|---|---|
+| Office | `office_temperature` | °C (`C` in files) | 2 | 18-22 in winter, up to ~27 in summer |
+| | `office_humidity` | % | 1 | 25-45 in winter (heated air is dry), up to ~75 in summer |
+| | `office_co2` | ppm | 0 | 430 empty, up to ~1500 after hours of work |
+| Bedroom | `bedroom_temperature` | °C | 2 | 17-22 in winter, up to ~27 in summer |
+| | `bedroom_humidity` | % | 1 | 25-55 in winter, up to ~80 in summer |
+| | `bedroom_co2` | ppm | 0 | up to ~2100 after a night with the door shut |
+| Kitchen | `kitchen_temperature` | °C | 2 | 16-22 in winter, up to ~28 in summer |
+| | `kitchen_humidity` | % | 1 | 25-100, briefly (boiling pasta without the hood) |
+| | `kitchen_co2` | ppm | 0 | 430-1700 |
+| | `kitchen_smoke` | % obs/m (`%obs/m` in files) | 2 | ~0.05 clean, up to 7+ when food burns |
+| Balcony (outdoor) | `balcony_temperature` | °C | 2 | by season: about -6 to 30 |
+| | `balcony_humidity` | % | 1 | 50-100 |
+| | `balcony_pressure` | hPa | 1 | 1000-1025, dips when a front passes |
+| | `balcony_pm25` | µg/m³ (`ug/m3` in files) | 1 | 3-110, smog on winter evenings |
 
 ### Events
 
-`events.csv` lets you annotate charts like slides 9-11. `kind` is one of:
+`events.csv` records what the simulation did, so you can check what your
+analysis finds against what really happened. `kind` is one of:
 `window_open`, `window_close`, `cooking_start`, `cooking_end`, `hood_on`,
 `hood_off`, `burning`, `wake`, `sleep`, `work_start`, `work_end`, `front`, `smog`.
-`label` is short text for the chart, e.g. "Hood on, window open".
-
-### Zones and status words (slides 5, 7, 12)
-
-| Metric | Zones (level) | Source |
-|---|---|---|
-| CO₂ | < 1000 Fine (ok) · 1000-2000 Ventilate (warn) · ≥ 2000 Unacceptable (act) | UBA indoor guide values |
-| PM2.5 | 0-13 Very good · 13-35 Good · 35-55 Moderate · 55-75 Sufficient · 75-110 Bad · > 110 Very bad | Polish air quality index (GIOŚ) |
-| Smoke | < 4.0 Normal · 4.0-8.0 Warning · ≥ 8.0 Alarm | example alarm level 8.0, warning from half of it |
-| Humidity (indoor) | < 30 Air too dry · 30-60 Comfortable · > 60 Too damp | |
-| Temperature (indoor) | < 18 Too cold · 18-25 Comfortable · > 25 Too warm | |
-| VPD | < 0.9 Too damp · 0.9-1.8 Comfortable · > 1.8 Too dry (kPa) | slide 12 |
-| Pressure change in 3 h | ≤ -3 Falling quickly ("Rain likely") · -3 to -1 Falling · ±1 Steady · 1-3 Rising · ≥ 3 Rising quickly | barometer |
-
-`level` is `ok`, `warn` ("needs attention"), `act` ("act now") or `info`: use it
-for the tile colour, so the colours mean the same everywhere.
+`label` is short text, e.g. "Hood on, window open".
 
 ## 4. The story day: the slides in data
 
 One day in the data (by default the latest day whose 20:00 is in range) replays
-exactly what the presentation shows, so the charts we promised have something to show:
+exactly what the presentation shows:
 
 | Time | Room | What happens | What the data shows |
 |---|---|---|---|
@@ -169,11 +101,11 @@ exactly what the presentation shows, so the charts we promised have something to
 | 07:30 | bedroom | window opened for 20 min | CO₂ back under 1000 in ~10 min, ~530 at 07:50 |
 | 08:00-18:00 | office | one person works with the door closed | CO₂ ~550 → ~1400 at noon (slide 11) |
 | 12:00-12:10 | office | window open 10 min | CO₂ drops to ~650, then climbs again all afternoon |
-| 18:20 | kitchen | frying starts, food burns from 18:24 | smoke crosses 4.0 (warning) ~18:31, peak ~7.1 at 18:34: just under the 8.0 alarm (slide 9) |
+| 18:20 | kitchen | frying starts, food burns from 18:24 | smoke crosses 4.0 ~18:31, peak ~7.1 at 18:34: just under the 8.0 alarm level of slide 9 |
 | 18:36 | kitchen | hood on, window open | smoke back to normal by ~18:45 |
-| 16:00-22:00 | balcony | winter smog builds up | PM2.5 ~30 at 16:00 → 92 at 20:00 ("Bad"), still rising (slide 8) |
-| evening | balcony | a weather front arrives (passes 22:30) | pressure 1003 hPa at 20:00, falling > 4 hPa in 3 h: "Rain likely" (slides 5-6) |
-| evening | bedroom | heated to 22 °C | humidity ~31 %, VPD ~1.85 kPa: "Too dry" (slide 12) |
+| 16:00-22:00 | balcony | winter smog builds up | PM2.5 ~30 at 16:00 → 92 at 20:00, still rising (slide 8) |
+| evening | balcony | a weather front arrives (passes 22:30) | pressure 1003 hPa at 20:00, down more than 4 hPa in 3 h (slides 5-6) |
+| evening | bedroom | heated to 22 °C | humidity ~31 %, VPD ~1.85 kPa (slide 12) |
 
 The tests in `checks/test_generator.py` check every row of this table.
 
@@ -182,7 +114,7 @@ weekend routine, how often the office window gets opened (sometimes never), door
 or window open at night, what's for dinner and whether the hood is on, food
 burning now and then (~1 dinner in 15 when frying), smoggy and clean days,
 weather fronts every few days, and the seasons (frosty damp winters with heating,
-warm summers without). So a month of data has many threshold crossings to find.
+warm summers without). So a month of data has plenty to analyse.
 
 ## 5. How it works (for the professor: generators and functional style)
 
@@ -200,7 +132,7 @@ start = datetime(2026, 12, 1, tzinfo=timezone(timedelta(hours=1)))
 ticks = simulate(start, seed=42)          # infinite: one Tick per minute (14 values + events)
 next(ticks).values["office_co2"]          # 770.0
 week = until(ticks, start + timedelta(days=7))   # finite: stops before `end`
-rows = records(week)                      # lazily flattened into DATA_CONTRACT.md dicts
+rows = records(week)                      # lazily flattened into DATA_CONTRACT.md-style dicts
 co2 = (r["value"] for r in rows if r["metric"] == "co2")   # still lazy
 print(max(co2))                           # 2076.0
 ```
@@ -209,12 +141,12 @@ print(max(co2))                           # 2076.0
 |---|---|---|
 | `simulate()` | `sensordata/stream.py` | the endless generator: plan + weather + physics + sensor noise, one minute at a time |
 | `until`, `records`, `events`, `paced` | `sensordata/stream.py` | stream → stream helpers; `paced` releases ticks in real time for live mode |
-| catalogue | `sensordata/catalog.py` | rooms, sensors, units, zones: one place for all thresholds |
+| catalogue | `sensordata/catalog.py` | rooms, sensors, units |
 | day plans | `sensordata/routine.py` | who is where, windows, cooking, hood; the story day |
 | weather | `sensordata/weather.py` | outdoor temperature, humidity, pressure fronts, smog |
 | physics | `sensordata/house.py`, `physics.py` | each room is a well-mixed box of air: CO₂, heat and moisture balance, radiators with thermostats, smoke |
 | files | `sensordata/files.py` | consumes the stream into the CSV/JSON files |
-| loader | `sensordata/load.py` | pandas readers for the dashboard |
+| command line | `sensordata/cli.py`, `generate.py` | the options above |
 
 The physics is deliberately simple but physically sensible: CO₂ rises with
 people and falls with air changes (a window is ~9 air changes per hour);
@@ -224,9 +156,9 @@ and noise. The constants are tuned so the story day matches the slides.
 ## 6. Checks
 
 ```bash
-uv run python -m unittest discover -s checks -p "*.py" -v
+python -m unittest discover -s checks -p "*.py" -v
 ```
 
 `checks/test_generator.py` covers the catalogue, determinism, the stream
 helpers, plausible values in winter and summer, every story-day scenario, all
-output files, the pandas loader and the command line.
+output files and the command line.

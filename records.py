@@ -6,16 +6,8 @@ before writing a new reader. Keep file opening and logging out of this function.
 from datetime import datetime, timezone
 from math import isfinite
 
-# These are the only input units. No conversion is hidden. CO2, smoke and PM2.5
-# come from the smart-home sensors (sensordata/catalog.py uses the same units).
-UNITS = {
-    "temperature": "C",
-    "humidity": "%",
-    "pressure": "hPa",
-    "co2": "ppm",
-    "smoke": "%obs/m",
-    "pm25": "ug/m3",
-}
+# These are the only input units in this first iteration. No conversion is hidden.
+UNITS = {"temperature": "C", "humidity": "%", "pressure": "hPa"}
 FIELDS = ("time", "room", "sensor_id", "metric", "value", "unit")
 
 

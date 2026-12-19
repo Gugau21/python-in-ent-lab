@@ -2,16 +2,6 @@
 from math import exp
 
 
-def saturation_vapour_pressure_kpa(temp_c: float) -> float:
-    """Tetens formula, kPa."""
-    return 0.6108 * exp(17.27 * temp_c / (temp_c + 237.3))
-
-
-def vpd_kpa(temp_c: float, rh_percent: float) -> float:
-    """Vapour-pressure deficit: how hard the air pulls moisture from skin and airways."""
-    return saturation_vapour_pressure_kpa(temp_c) * (1.0 - rh_percent / 100.0)
-
-
 def saturation_absolute_humidity(temp_c: float) -> float:
     """Grams of water vapour in one m³ of saturated air (Magnus formula)."""
     e_hpa = 6.112 * exp(17.62 * temp_c / (243.12 + temp_c))

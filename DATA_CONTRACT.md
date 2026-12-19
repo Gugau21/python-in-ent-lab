@@ -23,9 +23,9 @@ one measurement of one physical quantity.
 | `time` | ISO 8601 text with an explicit timezone; the parser normalises it to UTC. |
 | `room` | Non-empty room name. |
 | `sensor_id` | Non-empty station identifier. |
-| `metric` | One of `temperature`, `humidity`, `pressure`, `co2`, `smoke`, `pm25`. |
+| `metric` | One of `temperature`, `humidity`, `pressure`. |
 | `value` | Finite float after parsing; a numeric string may arrive from a file. |
-| `unit` | `C` for temperature, `%` for relative humidity, `hPa` for pressure, `ppm` for CO₂, `%obs/m` for smoke density, `ug/m3` for PM2.5. |
+| `unit` | `C` for temperature, `%` for relative humidity, `hPa` for pressure. |
 
 A measurement series has the identity **(room, sensor_id, metric)**. Do not group
 by room alone, or by sensor alone. One sensor station supplies three quantities,
@@ -48,13 +48,6 @@ The parser does not reject statistical outliers, perform calibration, remove
 repeated timestamps, or sort data. Keep those decisions visible rather than
 hiding them inside one reader. For now, stop at the first invalid record; never
 silently return only the valid prefix or replace bad readings with zero.
-
-## The generated smart-home files
-
-`uv run generate.py` writes simulated readings for the four rooms of our smart
-home to `generated/readings.csv` in exactly this format, so every reader
-here can load them (for example `read_csv(Path("generated/readings.csv"))`).
-See [docs/DATA_GENERATOR.md](docs/DATA_GENERATOR.md).
 
 ## The supplied files
 

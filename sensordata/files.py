@@ -1,12 +1,11 @@
-"""Write a stream of ticks to files the dashboard can read.
+"""Write a stream of ticks to data files.
 
 One folder (default ``generated/``) holds:
 
-    readings.csv        long format, one reading per row (DATA_CONTRACT.md)
-    readings_wide.csv   one row per minute, one column per stream: easiest for charts
+    readings.csv        long format, one reading per row (DATA_CONTRACT.md columns)
+    readings_wide.csv   one row per minute, one column per stream
     events.csv          labelled moments: "Window opened", "Food burning!", ...
-    latest.json         the newest value of every stream, with its status word
-    metadata.json       how the data was made, plus rooms, units and zones
+    metadata.json       how the data was made, plus rooms, metrics and units
     readings.jsonl      (optional) the long format as JSON Lines
 
 The writer consumes the stream one tick at a time, so it works the same for a
@@ -16,23 +15,11 @@ import csv
 import json
 import os
 import time
-from collections import deque
 from collections.abc import Callable, Iterable
 from dataclasses import asdict
-from math import inf
 from pathlib import Path
 
-from .catalog import (
-    COLUMNS,
-    INDOOR_ROOMS,
-    METRICS,
-    ROOMS,
-    STREAMS,
-    ZONES,
-    pressure_tendency,
-    zone_for,
-)
-from .physics import vpd_kpa
+from .catalog import COLUMNS, METRICS, ROOMS, STREAMS
 from .stream import Tick, records
 
 LONG_FIELDS = ("time", "room", "sensor_id", "metric", "value", "unit")
@@ -56,17 +43,10 @@ def _number(value: float) -> str:
 
 
 def catalog_as_dict() -> dict:
-    def zones(items):
-        return [
-            {**asdict(z), "low": None if z.low == -inf else z.low, "high": None if z.high == inf else z.high}
-            for z in items
-        ]
-
     return {
         "rooms": {k: {**asdict(r), "metrics": list(r.metrics)} for k, r in ROOMS.items()},
         "metrics": {k: asdict(m) for k, m in METRICS.items()},
         "streams": [{"room": r, "metric": m, "column": f"{r}_{m}"} for r, m in STREAMS],
-        "zones": {k: zones(v) for k, v in ZONES.items()},
     }
 
 
@@ -78,8 +58,6 @@ class DatasetWriter:
         self.every = every
         self.jsonl = jsonl
         self.count = 0  # ticks written as readings
-        self.recent = {c: deque(maxlen=24 * 60 // every + 1) for c in COLUMNS}  # last 24 h
-        self.last_tick: Tick | None = None
 
     def __enter__(self):
         self.folder.mkdir(parents=True, exist_ok=True)
@@ -100,8 +78,6 @@ class DatasetWriter:
         for stream in (self._long_file, self._wide_file, self._events_file, self._jsonl_file):
             if stream is not None:
                 stream.close()
-        if self.last_tick is not None:
-            self.write_latest()
         return False
 
     def write(self, tick: Tick) -> None:
@@ -116,57 +92,12 @@ class DatasetWriter:
         self._wide.writerow([stamp, *(_number(tick.values[c]) for c in COLUMNS)])
         if self._jsonl_file is not None:
             self._jsonl_file.write("".join(json.dumps(r) + "\n" for r in rows))
-        for column in COLUMNS:
-            self.recent[column].append(tick.values[column])
         self.count += 1
-        self.last_tick = tick
 
     def flush(self) -> None:
         for stream in (self._long_file, self._wide_file, self._events_file, self._jsonl_file):
             if stream is not None:
                 stream.flush()
-
-    def write_latest(self) -> None:
-        """latest.json: one entry per stream, ready for a "live value" tile."""
-        tick = self.last_tick
-        streams = []
-        for room, metric in STREAMS:
-            column = f"{room}_{metric}"
-            value = tick.values[column]
-            history = self.recent[column]
-            zone = zone_for(metric, value, room)
-            entry = {
-                "room": room,
-                "metric": metric,
-                "column": column,
-                "value": value,
-                "unit": METRICS[metric].unit,
-                "display_unit": METRICS[metric].display_unit,
-                "min_24h": min(history),
-                "max_24h": max(history),
-                "status": zone.label if zone else None,
-                "level": zone.level if zone else "info",
-                "advice": zone.advice if zone else "",
-            }
-            if metric == "pressure":
-                steps = 3 * 60 // self.every
-                if len(history) > steps:
-                    change = round(value - history[-1 - steps], 1)
-                    tendency = pressure_tendency(change)
-                    entry |= {"change_3h": change, "status": tendency.label,
-                              "level": tendency.level, "advice": tendency.advice}
-            streams.append(entry)
-        vpd = {}
-        for room in INDOOR_ROOMS:
-            kpa = round(vpd_kpa(tick.values[f"{room}_temperature"], tick.values[f"{room}_humidity"]), 2)
-            zone = zone_for("vpd", kpa)
-            vpd[room] = {"value": kpa, "unit": "kPa", "status": zone.label, "level": zone.level,
-                         "advice": zone.advice}
-        write_json_atomic(self.folder / "latest.json", {
-            "time": tick.time.isoformat(),
-            "streams": streams,
-            "vpd": vpd,
-        })
 
 
 def write_dataset(ticks: Iterable[Tick], folder: Path, *, every: int = 1, jsonl: bool = False,
