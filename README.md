@@ -1,3 +1,23 @@
+# Smart home: simulated sensor data
+
+Our flat has 4 rooms and 14 sensors (office, bedroom, kitchen, balcony). The
+generator simulates them minute by minute and writes files the dashboard reads:
+
+```bash
+uv run generate.py          # 30 days of readings -> generated/
+uv run generate.py --live   # ... and keep adding new readings in real time
+```
+
+```python
+from sensordata import load
+wide, now, events = load.wide(), load.latest(), load.events()
+```
+
+Everything about the data (files, columns, zones, the story day from our slides,
+Streamlit example) is in **[docs/DATA_GENERATOR.md](docs/DATA_GENERATOR.md)**.
+
+---
+
 # Your room-sensor project — completed reference solution
 
 > **Git iteration:** start with [GIT_START_HERE.md](GIT_START_HERE.md).
