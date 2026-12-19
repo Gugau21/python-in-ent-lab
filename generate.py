@@ -4,7 +4,7 @@
     python generate.py --live     # ... then keep adding readings in real time
     python generate.py --help     # all options
 """
-from sensordata.cli import main
+from generator.cli import main
 
 if __name__ == "__main__":
     raise SystemExit(main())

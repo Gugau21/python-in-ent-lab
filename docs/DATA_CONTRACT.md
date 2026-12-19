@@ -38,7 +38,7 @@ an explicit unit conversion.
 
 ## Your parser is a common boundary
 
-`records.parse_record` is supplied. Call it for each row/object from every reader.
+A shared `parse_record` function (to be written in `reader/`) is called for each row/object from every reader.
 It checks required fields, finite numeric values, non-empty text, recognised
 metric/unit pairs, and timezone-aware timestamps. It returns a new dictionary.
 A boolean is not accepted as a measurement, even though Python can convert it to

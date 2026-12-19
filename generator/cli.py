@@ -80,7 +80,7 @@ def main(argv: list[str] | None = None) -> int:
     ticks = paced(ticks, live_from=end, speed=args.speed) if args.live else until(ticks, end)
 
     metadata = {
-        "generator": "sensordata (python generate.py)",
+        "generator": "generator (python generate.py)",
         "seed": args.seed,
         "start": start.isoformat(),
         "end": None if args.live else end.isoformat(),
