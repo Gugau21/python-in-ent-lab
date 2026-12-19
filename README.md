@@ -19,10 +19,12 @@ generate.py  →  generated/*.csv  →  readers  →  viz/  →  app.py (Streaml
    minute by minute and writes CSV files to `generated/`.
 2. The readers (`reader/`) turn those files into checked records in the
    format described in [docs/DATA_CONTRACT.md](docs/DATA_CONTRACT.md).
-3. `viz/` shapes the records for the screen: tables, latest values, zones.
+3. `viz/` shapes the records for the screen: latest values with their badges,
+   time series with zones, VPD and the four story-day scenarios. It returns
+   DataFrames and dataclasses only; see [docs/VIZ.md](docs/VIZ.md).
 4. `app.py` shows them in Streamlit.
 
-Steps 1 and 2 work. `viz/` and `app.py` are not written yet.
+Steps 1 to 3 work. `app.py` is not written yet.
 
 ## Install
 
@@ -58,7 +60,7 @@ Generator options and file formats are in
 ```
 generator/    simulation package         generate.py   generator entry point
 reader/       file readers               tests/        unit tests
-viz/          screen logic (empty)       app.py        Streamlit page (not yet)
+viz/          data for the graphics      app.py        Streamlit page (not yet)
 docs/         slides, data contract,     generated/    generator output (not in git)
               generator manual
 ```
