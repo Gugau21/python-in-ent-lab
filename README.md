@@ -22,7 +22,7 @@ generate.py  →  generated/*.csv  →  readers  →  viz/  →  app.py (Streaml
 3. `viz/` shapes the records for the screen: tables, latest values, zones.
 4. `app.py` shows them in Streamlit.
 
-Step 1 works. `reader/`, `viz/` and `app.py` are not written yet.
+Steps 1 and 2 work. `viz/` and `app.py` are not written yet.
 
 ## Install
 
@@ -57,7 +57,7 @@ Generator options and file formats are in
 
 ```
 generator/    simulation package         generate.py   generator entry point
-reader/       readers (empty)            tests/        unit tests
+reader/       file readers               tests/        unit tests
 viz/          screen logic (empty)       app.py        Streamlit page (not yet)
 docs/         slides, data contract,     generated/    generator output (not in git)
               generator manual

@@ -1,87 +1,98 @@
-# Agree on one reading before you write several readers
+# Data contract: what the readers hand to `viz/`
 
-You will have several ways to read data, but the rest of your program should not
-need to know which file format was used. Your readers therefore return the same
-kind of Python object: a finite list of dictionaries. Each dictionary describes
-one measurement of one physical quantity.
+The readers in `reader/` turn the generator's files into a list of dictionaries,
+one per reading. Every file format gives the same records in the same order, so
+the code after the readers never needs to know which file was read.
 
-## One standard record
+```python
+from reader import read_readings, read_events_csv, read_metadata_json
+
+records = read_readings("generated/readings_wide.csv")  # or readings.csv, readings.jsonl
+events = read_events_csv("generated/events.csv")
+metadata = read_metadata_json("generated/metadata.json")
+```
+
+## One reading
 
 ```python
 {
-    "time": "2026-10-01T12:00:00+00:00",
-    "room": "laboratory",
-    "sensor_id": "station-01",
-    "metric": "temperature",
-    "value": 20.0,
-    "unit": "C",
+    "time": "2026-12-20T18:34:00+01:00",
+    "room": "kitchen",
+    "sensor_id": "station-kitchen",
+    "metric": "smoke",
+    "value": 7.12,
+    "unit": "%obs/m",
 }
 ```
 
-| Field | Meaning and rule |
+| Field | Rule |
 |---|---|
-| `time` | ISO 8601 text with an explicit timezone; the parser normalises it to UTC. |
-| `room` | Non-empty room name. |
-| `sensor_id` | Non-empty station identifier. |
-| `metric` | One of `temperature`, `humidity`, `pressure`. |
-| `value` | Finite float after parsing; a numeric string may arrive from a file. |
-| `unit` | `C` for temperature, `%` for relative humidity, `hPa` for pressure. |
+| `time` | ISO 8601 text with a timezone, in one spelling (`2026-12-20T18:34:00+01:00`). The offset is kept as written: the generator writes the flat's local time, so 18:34 on the slides is 18:34 here. Compare times as datetimes, not as text. |
+| `room` | Non-empty text: `office`, `bedroom`, `kitchen`, `balcony`. |
+| `sensor_id` | Non-empty text, e.g. `station-kitchen`. |
+| `metric` | One of the six below. |
+| `value` | A finite `float`. A numeric string from a file is converted; a boolean, `nan` or `inf` is rejected. |
+| `unit` | Must be the metric's unit below. Another unit is rejected, never converted. |
 
-A measurement series has the identity **(room, sensor_id, metric)**. Do not group
-by room alone, or by sensor alone. One sensor station supplies three quantities,
-and their numerical values are not interchangeable.
-
-The fixtures already use the agreed units. You are not asked to build unit
-conversion in this iteration. Fahrenheit is rejected, not quietly interpreted as
-Celsius. Calibration is a correction within a unit; it is not a replacement for
-an explicit unit conversion.
-
-## Your parser is a common boundary
-
-A shared `parse_record` function (to be written in `reader/`) is called for each row/object from every reader.
-It checks required fields, finite numeric values, non-empty text, recognised
-metric/unit pairs, and timezone-aware timestamps. It returns a new dictionary.
-A boolean is not accepted as a measurement, even though Python can convert it to
-a number. Extra named fields are ignored in this first record contract.
-
-The parser does not reject statistical outliers, perform calibration, remove
-repeated timestamps, or sort data. Keep those decisions visible rather than
-hiding them inside one reader. For now, stop at the first invalid record; never
-silently return only the valid prefix or replace bad readings with zero.
-
-## The supplied files
-
-All measurements are synthetic classroom fixtures, not observations from real
-sensors. You may inspect or copy them freely within your project.
-
-| File | Contents |
+| `metric` | `unit` |
 |---|---|
-| `tiny.csv` | Three laboratory temperatures: 20, 21, 22 C. Start here. |
-| `readings.csv` | 36 records: two rooms, one station per room, three metrics, six times. |
-| `readings.json` | The same 36 records, in the same order, as one JSON array. |
-| `readings.jsonl` | The same 36 records, in the same order, one JSON object per line. |
-| `broken.csv` | One valid row followed by a non-numeric value, missing timezone, wrong unit. |
+| `temperature` | `C` |
+| `humidity` | `%` |
+| `co2` | `ppm` |
+| `smoke` | `%obs/m` |
+| `pressure` | `hPa` |
+| `pm25` | `ug/m3` |
 
-The larger files cover 12:00 through 12:05 UTC on 1 October 2026. Every individual
-series has six records. Their order is interleaved: a temperature may be followed
-by humidity from the same station. You cannot assume consecutive rows belong to
-one series. In `broken.csv`, the first failure is physical line 3, including the
-header. Repair it to reveal the next intentional failure.
+A series is identified by **(room, sensor_id, metric)**. Rows of different
+series are interleaved (all 14 sensors for one minute, then the next minute), so
+group before you plot.
 
-## Input, processing and output are different responsibilities
+## One event
 
-Your reader produces records in original row order. Your calibration returns new
-records with a changed `value`, keeping identity, timestamp and unit. Your analysis
-uses either one series or explicit groups. Your writer serialises a result; it
-does not calculate it.
+`read_events_csv` returns `{"time", "room", "kind", "label"}` dictionaries from
+`events.csv`, e.g. `{"time": "2026-12-20T18:36:00+01:00", "room": "kitchen",
+"kind": "hood_on", "label": "Hood on"}`. `time` follows the rule above; `room`
+and `kind` are non-empty text; `label` is text. The kinds are listed in
+[DATA_GENERATOR.md](DATA_GENERATOR.md#events).
 
-The original file and original in-memory records remain unchanged. Keep both raw
-and processed lists under distinct names while you work. Apply calibration once
-to raw readings, not repeatedly to previously calibrated output. The CSV record
-format alone does not tell you whether calibration has already been applied;
-record that information in the accompanying summary JSON.
+## The readers
 
-All finite snapshot writers use replacement mode. JSON and CSV snapshots are not
-transactional database updates: a disk error can still leave a partial write.
-Your log file, by contrast, will use append mode. Never use an input filename as
-an output filename. Extension 1 adds explicit path-collision checks.
+| File | Reader | Notes |
+|---|---|---|
+| `readings.csv` | `read_long_csv` | 40 MB a month, about 2.5 s |
+| `readings_wide.csv` | `read_wide_csv` | needs `metadata.json` next to it (or pass `metadata=`) to know each column's room, sensor and unit; about 1.6 s a month |
+| `readings.jsonl` | `read_json_lines` | only written with `generate.py --jsonl` |
+| any of the three | `read_readings` | picks the reader from the extension and the CSV header |
+| `events.csv` | `read_events_csv` | |
+| `metadata.json` | `read_metadata_json` | the JSON as a dict: seed, start, end, story day, rooms, metrics, streams |
+
+Each `read_*` for readings has a lazy twin, `iter_long_csv`, `iter_wide_csv`,
+`iter_json_lines` and `iter_readings`, that yields one record at a time instead of
+building a list of ~600,000 dictionaries.
+
+The readers use only the standard library. They do not import pandas,
+Streamlit or anything from `viz/`.
+
+## What the readers do not do
+
+They do not sort, remove duplicates, drop outliers, calibrate or fill gaps.
+Records come out in file order. Those decisions belong to `viz/`, where they
+stay visible.
+
+## Bad data
+
+`parse_record` (and `parse_event`) check each row. The first row that breaks a
+rule stops the reader with `reader.BadDataError`, whose message names the file,
+the line and the problem:
+
+```
+generated/readings.csv, line 3: value 'high' is not a number
+```
+
+A reader never returns the good rows before a bad one, and never replaces a bad
+value with zero. Extra columns or JSON fields are ignored.
+
+One exception: a last line without a line break is left out without an error.
+In live mode (`generate.py --live`) the generator appends to the files every
+minute, and a reader can catch it halfway through a line. The next read picks
+that line up complete.

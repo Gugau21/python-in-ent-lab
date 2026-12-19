@@ -44,8 +44,7 @@ humidity.
 
 * `readings.csv` uses the six columns of [DATA_CONTRACT.md](DATA_CONTRACT.md),
   but it also contains the metrics `co2` (`ppm`), `smoke` (`%obs/m`) and `pm25`
-  (`ug/m3`). The lab parser accepted only temperature,
-  humidity and pressure, so a reader must accept these three as well.
+  (`ug/m3`). The readers in `reader/` accept all six metrics.
 * `value` is written with the metric's resolution (see the table below);
   `time` is ISO 8601 with the timezone, e.g. `2026-12-17T18:34:00+01:00`.
 * In live mode the generator appends to the CSV files every simulated minute
