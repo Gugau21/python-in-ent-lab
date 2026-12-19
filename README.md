@@ -5,6 +5,10 @@
 > unchanged. No `.git` history or remote is bundled. For your own unfinished
 > project, use the separate Git-files add-on instead of replacing your code.
 
+> **Smart-home sensor data:** `python generate.py` writes simulated readings
+> (4 rooms, 14 streams, one per minute) to `generated/`. See
+> [docs/DATA_GENERATOR.md](docs/DATA_GENERATOR.md).
+
 This is the solved companion to **room_sensor_backbone_annotation_fix**. All tasks
 from the finite-data assignment and Extension 1 are implemented. The small folder
 layout, function names and data contract are retained, so you can compare one
