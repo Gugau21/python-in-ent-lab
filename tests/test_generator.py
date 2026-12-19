@@ -1,6 +1,6 @@
-"""Checks for the smart-home data generator (sensordata/ and generate.py).
+"""Checks for the smart-home data generator (generator/ and generate.py).
 
-Run with the other checks:  python -m unittest discover -s checks -p "*.py" -v
+Run with the other checks:  uv run python -m unittest discover -s tests -p "*.py" -v
 """
 import csv
 import itertools
@@ -11,10 +11,10 @@ import unittest
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from sensordata import COLUMNS, METRICS, ROOMS, STREAMS, records, simulate, until
-from sensordata.cli import main, story_day_for
-from sensordata.files import LONG_FIELDS, write_dataset
-from sensordata.stream import paced
+from generator import COLUMNS, METRICS, ROOMS, STREAMS, records, simulate, until
+from generator.cli import main, story_day_for
+from generator.files import LONG_FIELDS, write_dataset
+from generator.stream import paced
 
 CET = timezone(timedelta(hours=1))
 STORY = date(2026, 12, 17)

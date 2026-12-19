@@ -1,7 +1,7 @@
 """Simulated smart-home sensors: 4 rooms, 14 data streams, one reading per minute.
 
 Generate files:   python generate.py            (see docs/DATA_GENERATOR.md)
-Stream in code:   from sensordata.stream import simulate, until, records
+Stream in code:   from generator.stream import simulate, until, records
 
 Only the standard library is used.
 """

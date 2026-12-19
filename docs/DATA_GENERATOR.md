@@ -8,9 +8,9 @@ analysing them is up to you.
 ## 1. Make the data
 
 ```bash
-python generate.py                     # last 30 days up to now, ~8 s, into generated/
-python generate.py --live              # the same, then a new reading every minute, forever
-python generate.py --live --speed 60   # live, but one simulated minute per second (demo)
+uv run generate.py                     # last 30 days up to now, ~8 s, into generated/
+uv run generate.py --live              # the same, then a new reading every minute, forever
+uv run generate.py --live --speed 60   # live, but one simulated minute per second (demo)
 ```
 
 The generator uses only the standard library. The data is not in Git
@@ -35,17 +35,16 @@ Rough sizes: 30 days at one reading per minute is 43,200 rows in
 `--days 365 --every 5` is a whole year in about a minute.
 
 **For the presentation demo**, end the history at the slides' "now":
-`python generate.py --end 2026-12-20T20:00` (any date). The last values are then
+`uv run generate.py --end 2026-12-20T20:00` (any date). The last values are then
 the ones on slides 5, 6 and 8: PM2.5 about 92 µg/m³, pressure about 1003 hPa
 and falling by more than 3 hPa in 3 hours, the heated bedroom at about 31 %
 humidity.
 
 ## 2. What to know before writing a reader
 
-* `readings.csv` uses the six columns of [DATA_CONTRACT.md](../DATA_CONTRACT.md),
+* `readings.csv` uses the six columns of [DATA_CONTRACT.md](DATA_CONTRACT.md),
   but it also contains the metrics `co2` (`ppm`), `smoke` (`%obs/m`) and `pm25`
-  (`ug/m3`). The current `records.parse_record` accepts only temperature,
-  humidity and pressure, so it rejects these rows until a reader handles them.
+  (`ug/m3`). The readers in `reader/` accept all six metrics.
 * `value` is written with the metric's resolution (see the table below);
   `time` is ISO 8601 with the timezone, e.g. `2026-12-17T18:34:00+01:00`.
 * In live mode the generator appends to the CSV files every simulated minute
@@ -107,7 +106,7 @@ exactly what the presentation shows:
 | evening | balcony | a weather front arrives (passes 22:30) | pressure 1003 hPa at 20:00, down more than 4 hPa in 3 h (slides 5-6) |
 | evening | bedroom | heated to 22 °C | humidity ~31 %, VPD ~1.85 kPa (slide 12) |
 
-The tests in `checks/test_generator.py` check every row of this table.
+The tests in `tests/test_generator.py` check every row of this table.
 
 All other days are ordinary life, drawn at random from habits: weekday vs
 weekend routine, how often the office window gets opened (sometimes never), door
@@ -125,7 +124,7 @@ same stream runs live forever.
 ```python
 from datetime import datetime, timedelta, timezone
 from itertools import islice
-from sensordata import simulate, until, records, events
+from generator import simulate, until, records, events
 
 start = datetime(2026, 12, 1, tzinfo=timezone(timedelta(hours=1)))
 
@@ -139,14 +138,14 @@ print(max(co2))                           # 2076.0
 
 | Piece | File | What it does |
 |---|---|---|
-| `simulate()` | `sensordata/stream.py` | the endless generator: plan + weather + physics + sensor noise, one minute at a time |
-| `until`, `records`, `events`, `paced` | `sensordata/stream.py` | stream → stream helpers; `paced` releases ticks in real time for live mode |
-| catalogue | `sensordata/catalog.py` | rooms, sensors, units |
-| day plans | `sensordata/routine.py` | who is where, windows, cooking, hood; the story day |
-| weather | `sensordata/weather.py` | outdoor temperature, humidity, pressure fronts, smog |
-| physics | `sensordata/house.py`, `physics.py` | each room is a well-mixed box of air: CO₂, heat and moisture balance, radiators with thermostats, smoke |
-| files | `sensordata/files.py` | consumes the stream into the CSV/JSON files |
-| command line | `sensordata/cli.py`, `generate.py` | the options above |
+| `simulate()` | `generator/stream.py` | the endless generator: plan + weather + physics + sensor noise, one minute at a time |
+| `until`, `records`, `events`, `paced` | `generator/stream.py` | stream → stream helpers; `paced` releases ticks in real time for live mode |
+| catalogue | `generator/catalog.py` | rooms, sensors, units |
+| day plans | `generator/routine.py` | who is where, windows, cooking, hood; the story day |
+| weather | `generator/weather.py` | outdoor temperature, humidity, pressure fronts, smog |
+| physics | `generator/house.py`, `physics.py` | each room is a well-mixed box of air: CO₂, heat and moisture balance, radiators with thermostats, smoke |
+| files | `generator/files.py` | consumes the stream into the CSV/JSON files |
+| command line | `generator/cli.py`, `generate.py` | the options above |
 
 The physics is deliberately simple but physically sensible: CO₂ rises with
 people and falls with air changes (a window is ~9 air changes per hour);
@@ -156,9 +155,9 @@ and noise. The constants are tuned so the story day matches the slides.
 ## 6. Checks
 
 ```bash
-python -m unittest discover -s checks -p "*.py" -v
+uv run python -m unittest discover -s tests -p "*.py" -v
 ```
 
-`checks/test_generator.py` covers the catalogue, determinism, the stream
+`tests/test_generator.py` covers the catalogue, determinism, the stream
 helpers, plausible values in winter and summer, every story-day scenario, all
 output files and the command line.
