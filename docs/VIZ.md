@@ -1,15 +1,16 @@
 # viz/: data for the Streamlit page
 
-`viz/` sits between the readers and `app.py`:
+`viz/` sits between the readers and the Streamlit UI (`app.py` + `ui/`):
 
 ```
-generated/*.csv  →  reader/  →  viz/  →  app.py (Streamlit)
+generated/*.csv  →  reader/  →  viz/  →  ui/ + app.py (Streamlit)
 ```
 
 It reads the files with the readers ([DATA_CONTRACT.md](DATA_CONTRACT.md)) and
 returns **data only**: pandas DataFrames and small frozen dataclasses. It draws
-nothing and never imports Streamlit, so `app.py` needs no data logic: it picks a
-chart type, colours and layout. Everything here is tested in `tests/test_viz.py`.
+nothing and never imports Streamlit, so `app.py` and `ui/` need no data logic:
+they pick chart types, colours and layout. Everything here is tested in
+`tests/test_viz.py`.
 
 ```python
 from datetime import timedelta

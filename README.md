@@ -12,7 +12,7 @@ graphics are in [docs/py-in-the-ent.pptx](docs/py-in-the-ent.pptx).
 ## How the data flows
 
 ```
-generate.py  →  generated/*.csv  →  readers  →  viz/  →  app.py (Streamlit)
+generate.py  →  generated/*.csv  →  reader/  →  viz/  →  ui/ + app.py (Streamlit)
 ```
 
 1. The generator (`generator/`, started by `generate.py`) simulates the flat
@@ -22,9 +22,9 @@ generate.py  →  generated/*.csv  →  readers  →  viz/  →  app.py (Streaml
 3. `viz/` shapes the records for the screen: latest values with their badges,
    time series with zones, VPD and the four story-day scenarios. It returns
    DataFrames and dataclasses only; see [docs/VIZ.md](docs/VIZ.md).
-4. `app.py` shows them in Streamlit.
-
-Steps 1 to 3 work. `app.py` is not written yet.
+4. `app.py` and `ui/` render the four dashboard views in Streamlit (live tiles,
+   room floor plan, metric over time, and VPD comfort) with a light/dark mode
+   toggle.
 
 ## Install
 
@@ -49,6 +49,7 @@ and `uv.lock`.
 uv run generate.py                              # last 30 days → generated/
 uv run generate.py --end 2026-12-20T20:00       # ends at the time shown on the slides
 uv run generate.py --live --speed 60            # keeps adding readings, 1 simulated minute per second
+uv run streamlit run app.py                     # start the Streamlit dashboard
 uv run python -m unittest discover -s tests -p "*.py" -v
 ```
 
@@ -59,8 +60,9 @@ Generator options and file formats are in
 
 ```
 generator/    simulation package         generate.py   generator entry point
-reader/       file readers               tests/        unit tests
-viz/          data for the graphics      app.py        Streamlit page (not yet)
+reader/       file readers               app.py        Streamlit entry point
+viz/          data for the graphics      ui/           Streamlit pages, charts & theme
+tests/        unit tests                 .streamlit/   Streamlit client configuration
 docs/         slides, data contract,     generated/    generator output (not in git)
-              generator manual
+              generator & viz manuals
 ```

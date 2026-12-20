@@ -1,0 +1,134 @@
+"""Graphic 02: Room floor plan view."""
+from collections.abc import Sequence
+from html import escape
+
+import streamlit as st
+
+from viz import LEVEL_COLORS, OK, RoomCard, Tile, room_plan
+
+from .common import render_page_header, require_dataset
+
+_FLOOR_SLOTS: dict[str, str] = {
+    "office": "grid-column: 1; grid-row: 1;",
+    "kitchen": "grid-column: 1; grid-row: 2;",
+    "bedroom": "grid-column: 2; grid-row: 1 / 3;",
+    "balcony": "grid-column: 3; grid-row: 1 / 3;",
+}
+
+_METRIC_SHORT_LABELS: dict[str, str] = {
+    "temperature": "Temperature",
+    "humidity": "Humidity",
+    "co2": "CO₂",
+    "smoke": "Smoke",
+    "pressure": "Pressure",
+    "pm25": "PM2.5",
+}
+
+
+def _room_badge_text(tile: Tile) -> str:
+    if tile.status is None:
+        return ""
+    if tile.status.advice and len(tile.status.advice) <= 18:
+        return tile.status.advice
+    return tile.status.label
+
+
+def floor_plan_html(cards: Sequence[RoomCard]) -> str:
+    """Render Graphic 02: 4 rooms arranged on an architectural floor plan."""
+    boxes = []
+    for card in cards:
+        slot = _FLOOR_SLOTS.get(card.room, "")
+
+        rows = []
+        for idx, tile in enumerate(card.tiles):
+            label = escape(_METRIC_SHORT_LABELS.get(tile.metric, tile.metric_label))
+            reading = escape(f"{tile.value_text} {tile.display_unit}")
+            divider = "border-bottom: 1px solid #f1f5f9;" if idx < len(card.tiles) - 1 else ""
+
+            if tile.level == OK or tile.status is None:
+                rows.append(
+                    f"""
+                    <div style="
+                        display: flex;
+                        align-items: center;
+                        justify-content: space-between;
+                        gap: 12px;
+                        padding: 8px 0;
+                        {divider}
+                    ">
+                        <span style="color: #64748b; font-size: 14px; font-weight: 500;">{label}</span>
+                        <span style="color: #1e293b; font-size: 15px; font-weight: 600;">{reading}</span>
+                    </div>
+                    """
+                )
+            else:
+                colors = LEVEL_COLORS[tile.level]
+                tooltip = f' title="{escape(tile.status.advice)}"' if tile.status.advice else ""
+                badge = escape(_room_badge_text(tile))
+                rows.append(
+                    f"""
+                    <div style="
+                        display: flex;
+                        align-items: center;
+                        justify-content: space-between;
+                        flex-wrap: wrap;
+                        gap: 8px;
+                        padding: 8px 0;
+                        {divider}
+                    ">
+                        <span style="color: #0f1f2b; font-size: 14px; font-weight: 600;">{label}</span>
+                        <div style="display: flex; align-items: center; gap: 8px;">
+                            <span style="color: #0f1f2b; font-size: 15px; font-weight: 800;">{reading}</span>
+                            <span{tooltip} style="
+                                display: inline-block;
+                                background: {colors['background']};
+                                color: {colors['text']};
+                                font-size: 12px;
+                                font-weight: 700;
+                                padding: 3px 10px;
+                                border-radius: 999px;
+                                white-space: nowrap;
+                            ">{badge}</span>
+                        </div>
+                    </div>
+                    """
+                )
+
+        boxes.append(
+            f"""
+            <div style="
+                {slot}
+                background: #ffffff;
+                border: 1.5px solid #cbd5e1;
+                border-radius: 12px;
+                padding: 16px 20px;
+                display: flex;
+                flex-direction: column;
+                box-shadow: 0 1px 4px rgba(15, 23, 42, 0.06);
+                font-family: system-ui, -apple-system, sans-serif;
+            ">
+                <div style="color: #0f1f2b; font-size: 19px; font-weight: 800; margin-bottom: 10px;">
+                    {escape(card.label)}
+                </div>
+                <div>{"".join(rows)}</div>
+            </div>
+            """
+        )
+
+    return f"""
+    <div style="
+        display: grid;
+        grid-template-columns: 1.05fr 1fr 1fr;
+        grid-template-rows: 1fr 1fr;
+        gap: 14px;
+        min-height: 460px;
+    ">
+        {"".join(boxes)}
+    </div>
+    """
+
+
+def render_floor_plan() -> None:
+    ds = require_dataset()
+    render_page_header("Room floor plan", ds)
+    st.html(floor_plan_html(room_plan(ds)))
