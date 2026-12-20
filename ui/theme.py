@@ -1,7 +1,5 @@
-"""Light/dark mode toggle, live refresh toggle, slim 60px sidebar icon rail and global CSS."""
+"""Light/dark mode toggle, slim 60px sidebar icon rail and global CSS."""
 import streamlit as st
-
-from .common import is_live_dataset
 
 _LIGHT_THEME_CSS = """
     :root {
@@ -202,9 +200,6 @@ _CHROME_CSS = """
         align-items: center !important;
         justify-content: center !important;
     }
-    .st-key-live_toggle button {
-        bottom: 62px !important;
-    }
     .st-key-theme_toggle button {
         bottom: 14px !important;
     }
@@ -302,44 +297,19 @@ def _toggle_theme() -> None:
     st.session_state["theme"] = "light" if st.session_state["theme"] == "dark" else "dark"
 
 
-def _toggle_live() -> None:
-    st.session_state["live"] = not st.session_state.get("live", False)
-
-
 def setup_theme_and_chrome() -> None:
-    """Render bottom-left live & theme toggle buttons and inject layout/theme CSS."""
+    """Render bottom-left theme toggle button and inject layout/theme CSS."""
     if "theme" not in st.session_state:
         st.session_state["theme"] = "dark"
-    if "live" not in st.session_state:
-        st.session_state["live"] = is_live_dataset()
 
     is_light = st.session_state["theme"] == "light"
-    is_live = bool(st.session_state["live"])
     with st.sidebar:
         st.button(
             "",
-            icon=":material/pause:" if is_live else ":material/play_arrow:",
-            help="Pause live updates" if is_live else "Start live updates (2s)",
-            key="live_toggle",
-            on_click=_toggle_live,
-        )
-        st.button(
-            "",
             icon=":material/dark_mode:" if is_light else ":material/light_mode:",
-            help="Switch to dark mode" if is_light else "Switch to light mode",
             key="theme_toggle",
             on_click=_toggle_theme,
         )
 
-    live_active_css = (
-        """
-        .st-key-live_toggle button {
-            background: rgba(15, 118, 110, 0.26) !important;
-            border-color: rgba(20, 184, 166, 0.7) !important;
-        }
-        """
-        if is_live
-        else ""
-    )
     theme_css = _LIGHT_THEME_CSS if is_light else _DARK_THEME_CSS
-    st.html(f"<style>{theme_css}{_CHROME_CSS}{live_active_css}</style>")
+    st.html(f"<style>{theme_css}{_CHROME_CSS}</style>")

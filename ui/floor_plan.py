@@ -57,7 +57,7 @@ def floor_plan_html(cards: Sequence[RoomCard]) -> str:
                         {divider}
                     ">
                         <span style="color: var(--text-muted, #64748b); font-size: 14px; font-weight: 500;">{label}</span>
-                        <span style="color: var(--text-main, inherit); font-size: 15px; font-weight: 600;">{reading}</span>
+                        <span style="color: var(--text-main, inherit); font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap;">{reading}</span>
                     </div>
                     """
                 )
@@ -71,14 +71,12 @@ def floor_plan_html(cards: Sequence[RoomCard]) -> str:
                         display: flex;
                         align-items: center;
                         justify-content: space-between;
-                        flex-wrap: wrap;
-                        gap: 8px;
+                        gap: 12px;
                         padding: 8px 0;
                         {divider}
                     ">
                         <span style="color: var(--text-main, inherit); font-size: 14px; font-weight: 600;">{label}</span>
-                        <div style="display: flex; align-items: center; gap: 8px;">
-                            <span style="color: var(--text-main, inherit); font-size: 15px; font-weight: 800;">{reading}</span>
+                        <div style="display: flex; align-items: center; gap: 10px;">
                             <span{tooltip} style="
                                 display: inline-block;
                                 background: {colors['background']};
@@ -89,6 +87,7 @@ def floor_plan_html(cards: Sequence[RoomCard]) -> str:
                                 border-radius: 999px;
                                 white-space: nowrap;
                             ">{badge}</span>
+                            <span style="color: var(--text-main, inherit); font-size: 15px; font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap;">{reading}</span>
                         </div>
                     </div>
                     """

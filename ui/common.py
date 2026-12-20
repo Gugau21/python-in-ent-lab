@@ -50,10 +50,8 @@ def require_dataset():
 
 
 def run_with_live_refresh(render_fn: Callable[[], None], *, every: int = LIVE_REFRESH_SECONDS) -> None:
-    """Render a page body, auto-refreshing every `every` seconds while live mode is enabled."""
-    interval = every if st.session_state.get("live") else None
-
-    @st.fragment(run_every=interval)
+    """Render a page body, auto-refreshing every `every` seconds."""
+    @st.fragment(run_every=every)
     def _live_body() -> None:
         render_fn()
 
@@ -88,7 +86,7 @@ def format_relative_time(
 def render_page_header(title: str, ds) -> None:
     latest = ds.last.to_pydatetime() if ds.last is not None else None
     dataset_end = datetime.fromisoformat(ds.metadata["end"]) if ds.metadata.get("end") else None
-    is_live = bool(st.session_state.get("live"))
+    is_live = bool(ds.metadata.get("live_from"))
 
     if latest is None:
         subtitle = ""
