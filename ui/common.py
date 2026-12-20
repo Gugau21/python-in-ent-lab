@@ -11,7 +11,8 @@ import streamlit as st
 from viz import LEVEL_COLORS, build_dataset
 
 DATA_DIR = Path("generated")
-LIVE_REFRESH_SECONDS = 2
+MIN_REFRESH_SECONDS = 1.0
+MAX_REFRESH_SECONDS = 60.0
 
 
 def _data_version(folder: Path) -> tuple[int, int]:
@@ -24,16 +25,49 @@ def _data_version(folder: Path) -> tuple[int, int]:
     return (0, 0)
 
 
-def is_live_dataset(folder: Path = DATA_DIR) -> bool:
-    """True if metadata.json indicates the dataset was started with --live."""
+def _read_metadata(folder: Path = DATA_DIR) -> dict:
     meta_path = folder / "metadata.json"
     if not meta_path.exists():
-        return False
+        return {}
     try:
-        meta = json.loads(meta_path.read_text(encoding="utf-8"))
-        return bool(meta.get("live_from"))
+        return json.loads(meta_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return False
+        return {}
+
+
+def _parse_speed(arguments: Sequence[str]) -> float:
+    for idx, arg in enumerate(arguments):
+        if arg == "--speed" and idx + 1 < len(arguments):
+            try:
+                value = float(arguments[idx + 1])
+                if value > 0:
+                    return value
+            except ValueError:
+                pass
+        elif arg.startswith("--speed="):
+            try:
+                value = float(arg.split("=", 1)[1])
+                if value > 0:
+                    return value
+            except ValueError:
+                pass
+    return 1.0
+
+
+def is_live_dataset(folder: Path = DATA_DIR) -> bool:
+    """True if metadata.json indicates the dataset was started with --live."""
+    return bool(_read_metadata(folder).get("live_from"))
+
+
+def live_refresh_interval(folder: Path = DATA_DIR) -> float | None:
+    """Derive Streamlit refresh seconds from metadata.json (60 * every_minutes / speed), or None if static."""
+    meta = _read_metadata(folder)
+    if not meta.get("live_from"):
+        return None
+    every_minutes = float(meta.get("every_minutes") or 1)
+    speed = _parse_speed(meta.get("arguments") or ())
+    interval = 60.0 * every_minutes / speed
+    return max(MIN_REFRESH_SECONDS, min(interval, MAX_REFRESH_SECONDS))
 
 
 @st.cache_data(max_entries=2, show_spinner=False)
@@ -49,9 +83,11 @@ def require_dataset():
     return load_dataset(str(DATA_DIR), _data_version(DATA_DIR))
 
 
-def run_with_live_refresh(render_fn: Callable[[], None], *, every: int = LIVE_REFRESH_SECONDS) -> None:
-    """Render a page body, auto-refreshing every `every` seconds."""
-    @st.fragment(run_every=every)
+def run_with_live_refresh(render_fn: Callable[[], None], *, every: float | None = None) -> None:
+    """Render a page body, auto-refreshing at the generator's live cadence when --live is active."""
+    interval = live_refresh_interval() if every is None else every
+
+    @st.fragment(run_every=interval)
     def _live_body() -> None:
         render_fn()
 
