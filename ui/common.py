@@ -1,5 +1,6 @@
 """Shared dataset loading, live refresh, page header, Altair styling and summary card helpers."""
 import json
+import threading
 from collections.abc import Callable, Sequence
 from datetime import datetime
 from html import escape
@@ -8,7 +9,7 @@ from pathlib import Path
 import altair as alt
 import streamlit as st
 
-from viz import LEVEL_COLORS, build_dataset
+from viz import LEVEL_COLORS, Dataset, build_dataset, refresh
 
 DATA_DIR = Path("generated")
 MIN_REFRESH_SECONDS = 1.0
@@ -70,17 +71,43 @@ def live_refresh_interval(folder: Path = DATA_DIR) -> float | None:
     return max(MIN_REFRESH_SECONDS, min(interval, MAX_REFRESH_SECONDS))
 
 
-@st.cache_data(max_entries=2, show_spinner=False)
-def load_dataset(folder: str, version: tuple[int, int]):
-    del version  # used only as the cache invalidation key
-    return build_dataset(folder)
+class SharedDataset:
+    """One Dataset for every browser session: read once, then only the rows the generator adds.
+
+    The first call reads the whole folder (seconds for a month). Later calls do
+    nothing while the readings file is unchanged, and in live mode `refresh`
+    reads just the new rows (milliseconds). The lock makes sessions that refresh
+    at the same moment wait for one read instead of reading twice. Pages only
+    read the Dataset (pandas copy-on-write keeps it unchanged), so sharing it is safe.
+    """
+
+    def __init__(self, folder: Path):
+        self.folder = folder
+        self._lock = threading.Lock()
+        self._dataset: Dataset | None = None
+        self._version: tuple[int, int] | None = None
+
+    def get(self) -> Dataset:
+        with self._lock:
+            version = _data_version(self.folder)  # taken first: rows written during the read wait for the next call
+            if self._dataset is None:
+                self._dataset = build_dataset(self.folder)
+            elif version != self._version:
+                self._dataset = refresh(self._dataset)
+            self._version = version
+            return self._dataset
 
 
-def require_dataset():
+@st.cache_resource(show_spinner=False)
+def shared_dataset(folder: str) -> SharedDataset:
+    return SharedDataset(Path(folder))
+
+
+def require_dataset() -> Dataset:
     if not DATA_DIR.exists():
         st.error("No data in `generated/`. Run `uv run generate.py --end 2026-12-20T20:00` first.")
         st.stop()
-    return load_dataset(str(DATA_DIR), _data_version(DATA_DIR))
+    return shared_dataset(str(DATA_DIR)).get()
 
 
 def run_with_live_refresh(render_fn: Callable[[], None], *, every: float | None = None) -> None:

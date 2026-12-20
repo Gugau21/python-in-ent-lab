@@ -1,7 +1,7 @@
 """The four scenarios of the presentation (slides 8-11), from the story day's data.
 
 The generator replays the slides on one day (metadata.json's "story_day",
-docs/DATA_GENERATOR.md section 4). `story_scenarios(ds)` finds that day and
+docs/ARCHITECTURE.md, part 1). `story_scenarios(ds)` finds that day and
 returns, for each scenario, the chart data plus the side panel: the big number,
 its badge, "what the graph shows" (written from the data, not copied from the
 slides) and "what to do".

@@ -2,7 +2,7 @@
 
 One folder (default ``generated/``) holds:
 
-    readings.csv        long format, one reading per row (DATA_CONTRACT.md columns)
+    readings.csv        long format, one reading per row (the record columns of docs/ARCHITECTURE.md, part 2)
     readings_wide.csv   one row per minute, one column per stream
     events.csv          labelled moments: "Window opened", "Food burning!", ...
     metadata.json       how the data was made, plus rooms, metrics and units

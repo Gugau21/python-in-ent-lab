@@ -13,11 +13,11 @@ from pathlib import Path
 import pandas as pd
 
 from generator import simulate, until
-from generator.files import write_dataset
+from generator.files import DatasetWriter, catalog_as_dict, write_dataset, write_json_atomic
 from reader import BadDataError
 from viz import (
     ACT, ATTENTION, CO2_ZONES, OK, PM25_ZONES, build_dataset, classify, clean, format_value, humidity_at_vpd,
-    latest, live_tiles, load, metric_timeline, pipe, room_plan, room_timelines, smoke_zones, status_for,
+    latest, live_tiles, load, metric_timeline, pipe, refresh, room_plan, room_timelines, smoke_zones, status_for,
     story_scenarios, to_frames, vpd_chart, vpd_kpa, window, worst_level, zones_for,
 )
 
@@ -139,6 +139,77 @@ class PipelineTests(unittest.TestCase):
         self.write("2026-12-20T18:34:00+01:00,kitchen,station-kitchen,smoke,high,%obs/m")
         with self.assertRaises(BadDataError):
             load(self.folder)
+
+
+class RefreshTests(unittest.TestCase):
+    """Live mode: `refresh` adds what the generator appends, and ends where a fresh build would."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.folder = Path(self._tmp.name)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def assertSameData(self, ds, expected):
+        pd.testing.assert_frame_equal(ds.readings, expected.readings)
+        pd.testing.assert_frame_equal(ds.events, expected.events)
+        self.assertEqual(ds.metadata, expected.metadata)
+
+    def test_refresh_follows_a_live_generator(self):
+        start = at(STORY, "18:00")
+        ticks = until(simulate(start, seed=42, story_days=[STORY]), at(STORY, "19:00"))
+        write_json_atomic(self.folder / "metadata.json", {"seed": 42, **catalog_as_dict()})
+        with DatasetWriter(self.folder) as writer:
+            for _ in range(20):
+                writer.write(next(ticks))
+            writer.flush()
+            ds = build_dataset(self.folder)
+            self.assertIs(refresh(ds), ds)  # nothing new: the same Dataset back
+            for size in (1, 7, 32):  # live minutes arrive one or a few at a time
+                for _ in range(size):
+                    writer.write(next(ticks))
+                writer.flush()
+                ds = refresh(ds)
+        self.assertEqual(ds.last, at(STORY, "18:59"))
+        self.assertIn("burning", set(ds.events["kind"]))  # an event written live
+        fresh = build_dataset(self.folder)
+        self.assertSameData(ds, fresh)
+        self.assertEqual(ds.readings["room"].dtype, fresh.readings["room"].dtype)  # still categories
+        self.assertEqual(live_tiles(ds), live_tiles(fresh))
+
+    def write(self, *rows, seed=1):
+        (self.folder / "metadata.json").write_text(f'{{"seed": {seed}}}', encoding="utf-8")
+        text = "time,room,sensor_id,metric,value,unit\n" + "".join(r + "\n" for r in rows)
+        (self.folder / "readings.csv").write_text(text, encoding="utf-8")
+
+    def row(self, minute, value=0.1, metric="smoke"):
+        unit = {"smoke": "%obs/m", "co2": "ppm"}[metric]
+        return f"2026-12-20T18:{minute:02d}:00+01:00,kitchen,station-kitchen,{metric},{value},{unit}"
+
+    def test_rows_that_reach_back_in_time_are_sorted_in(self):
+        self.write(self.row(5), self.row(6))
+        ds = build_dataset(self.folder)
+        self.write(self.row(5), self.row(6), self.row(7), self.row(1), self.row(6, 0.9), self.row(3, 800, "co2"))
+        ds = refresh(ds)
+        self.assertSameData(ds, build_dataset(self.folder))
+        self.assertEqual(ds.series("kitchen", "smoke").tolist(), [0.1, 0.1, 0.9, 0.1])  # 18:01, :05, :06 (later wins), :07
+        self.assertEqual(ds.streams, [("kitchen", "smoke"), ("kitchen", "co2")])  # a metric first seen live
+
+    def test_a_restarted_generator_is_read_again(self):
+        self.write(self.row(1), self.row(2), self.row(3))
+        ds = build_dataset(self.folder)
+        self.write(self.row(1, 5.0))  # same metadata, shorter file: rewritten
+        self.assertSameData(refresh(ds), build_dataset(self.folder))
+        self.write(self.row(1), self.row(2), self.row(3), self.row(4), seed=2)  # new metadata.json
+        ds = refresh(ds)
+        self.assertEqual(ds.metadata["seed"], 2)
+        self.assertSameData(ds, build_dataset(self.folder))
+
+    def test_a_dataset_not_read_from_files_is_left_alone(self):
+        self.write(self.row(1))
+        ds = replace(build_dataset(self.folder), source=None)
+        self.assertIs(refresh(ds), ds)
 
 
 class StoryDataTests(unittest.TestCase):

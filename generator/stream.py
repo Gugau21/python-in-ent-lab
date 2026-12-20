@@ -8,7 +8,7 @@ takes a stream and gives back a stream, so you compose them like a pipeline:
 
     ticks = simulate(start, seed=42)
     ticks = until(ticks, end)          # make it finite
-    for record in records(ticks):      # flat DATA_CONTRACT.md dictionaries
+    for record in records(ticks):      # flat record dictionaries (docs/ARCHITECTURE.md, part 2)
         ...
 
 Nothing is computed until something asks for the next item, so a month of
@@ -141,7 +141,7 @@ def until(ticks: Iterable[Tick], end: datetime) -> Iterator[Tick]:
 
 
 def records(ticks: Iterable[Tick]) -> Iterator[dict]:
-    """Flatten ticks into DATA_CONTRACT.md records, one per sensor value."""
+    """Flatten ticks into records (docs/ARCHITECTURE.md, part 2), one per sensor value."""
     for tick in ticks:
         stamp = tick.time.isoformat()
         for column, value in tick.values.items():

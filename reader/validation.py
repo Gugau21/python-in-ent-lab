@@ -1,4 +1,4 @@
-"""The record contract: one checked dictionary per reading (see docs/DATA_CONTRACT.md).
+"""The record contract: one checked dictionary per reading (see docs/ARCHITECTURE.md, part 2).
 
 Every reader calls `parse_record` (or `parse_event`) for each row it reads, so the
 rules live in one place and all file formats give the same records.
