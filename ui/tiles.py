@@ -7,7 +7,7 @@ import streamlit as st
 
 from viz import LEVEL_COLORS, Tile, live_tiles
 
-from .common import render_page_header, require_dataset
+from .common import render_page_header, require_dataset, run_with_live_refresh
 
 _METRIC_GROUPS: tuple[tuple[str, tuple[str, ...], bool], ...] = (
     ("Temperature", ("temperature",), False),
@@ -53,22 +53,23 @@ def tile_html(tile: Tile, *, show_metric: bool = True) -> str:
         """
     return f"""
     <div style="
-        background: #ffffff;
+        background: var(--tile-bg, rgba(128, 128, 128, 0.09));
+        border: 1px solid var(--tile-border, rgba(128, 128, 128, 0.2));
         border-radius: 10px;
         border-left: 4px solid {accent};
-        box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08);
+        box-shadow: var(--tile-shadow, none);
         padding: 10px 14px;
         font-family: system-ui, -apple-system, sans-serif;
     ">
-        <div style="color: #5b6770; font-size: 12px; font-weight: 600; margin-bottom: 4px;">
+        <div style="color: var(--text-muted, #5b6770); font-size: 12px; font-weight: 600; margin-bottom: 4px;">
             {header}
         </div>
         <div style="display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 8px;">
             <div style="display: flex; align-items: baseline; gap: 5px;">
-                <span style="color: #0f1f2b; font-size: 28px; font-weight: 800; line-height: 1.05;">
+                <span style="color: var(--text-main, inherit); font-size: 28px; font-weight: 800; line-height: 1.05;">
                     {escape(tile.value_text)}
                 </span>
-                <span style="color: #5b6770; font-size: 14px; font-weight: 600;">
+                <span style="color: var(--text-muted, #5b6770); font-size: 14px; font-weight: 600;">
                     {escape(tile.display_unit)}
                 </span>
             </div>
@@ -129,6 +130,9 @@ def tiles_board_html(tiles: Sequence[Tile]) -> str:
 
 
 def render_live_tiles() -> None:
-    ds = require_dataset()
-    render_page_header("Live sensor readings", ds)
-    st.html(tiles_board_html(live_tiles(ds)))
+    def _body() -> None:
+        ds = require_dataset()
+        render_page_header("Live sensor readings", ds)
+        st.html(tiles_board_html(live_tiles(ds)))
+
+    run_with_live_refresh(_body)

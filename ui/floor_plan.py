@@ -6,7 +6,7 @@ import streamlit as st
 
 from viz import LEVEL_COLORS, OK, RoomCard, Tile, room_plan
 
-from .common import render_page_header, require_dataset
+from .common import render_page_header, require_dataset, run_with_live_refresh
 
 _FLOOR_SLOTS: dict[str, str] = {
     "office": "grid-column: 1; grid-row: 1;",
@@ -43,7 +43,7 @@ def floor_plan_html(cards: Sequence[RoomCard]) -> str:
         for idx, tile in enumerate(card.tiles):
             label = escape(_METRIC_SHORT_LABELS.get(tile.metric, tile.metric_label))
             reading = escape(f"{tile.value_text} {tile.display_unit}")
-            divider = "border-bottom: 1px solid #f1f5f9;" if idx < len(card.tiles) - 1 else ""
+            divider = "border-bottom: 1px solid var(--divider, rgba(128, 128, 128, 0.2));" if idx < len(card.tiles) - 1 else ""
 
             if tile.level == OK or tile.status is None:
                 rows.append(
@@ -56,8 +56,8 @@ def floor_plan_html(cards: Sequence[RoomCard]) -> str:
                         padding: 8px 0;
                         {divider}
                     ">
-                        <span style="color: #64748b; font-size: 14px; font-weight: 500;">{label}</span>
-                        <span style="color: #1e293b; font-size: 15px; font-weight: 600;">{reading}</span>
+                        <span style="color: var(--text-muted, #64748b); font-size: 14px; font-weight: 500;">{label}</span>
+                        <span style="color: var(--text-main, inherit); font-size: 15px; font-weight: 600;">{reading}</span>
                     </div>
                     """
                 )
@@ -76,9 +76,9 @@ def floor_plan_html(cards: Sequence[RoomCard]) -> str:
                         padding: 8px 0;
                         {divider}
                     ">
-                        <span style="color: #0f1f2b; font-size: 14px; font-weight: 600;">{label}</span>
+                        <span style="color: var(--text-main, inherit); font-size: 14px; font-weight: 600;">{label}</span>
                         <div style="display: flex; align-items: center; gap: 8px;">
-                            <span style="color: #0f1f2b; font-size: 15px; font-weight: 800;">{reading}</span>
+                            <span style="color: var(--text-main, inherit); font-size: 15px; font-weight: 800;">{reading}</span>
                             <span{tooltip} style="
                                 display: inline-block;
                                 background: {colors['background']};
@@ -98,16 +98,16 @@ def floor_plan_html(cards: Sequence[RoomCard]) -> str:
             f"""
             <div style="
                 {slot}
-                background: #ffffff;
-                border: 1.5px solid #cbd5e1;
-                border-radius: 12px;
+                background: var(--surface-bg, rgba(128, 128, 128, 0.08));
+                border: 1px solid var(--surface-border, rgba(128, 128, 128, 0.22));
+                border-radius: 14px;
                 padding: 16px 20px;
                 display: flex;
                 flex-direction: column;
-                box-shadow: 0 1px 4px rgba(15, 23, 42, 0.06);
+                box-shadow: var(--tile-shadow, none);
                 font-family: system-ui, -apple-system, sans-serif;
             ">
-                <div style="color: #0f1f2b; font-size: 19px; font-weight: 800; margin-bottom: 10px;">
+                <div style="color: var(--text-main, inherit); font-size: 19px; font-weight: 800; margin-bottom: 10px;">
                     {escape(card.label)}
                 </div>
                 <div>{"".join(rows)}</div>
@@ -129,6 +129,9 @@ def floor_plan_html(cards: Sequence[RoomCard]) -> str:
 
 
 def render_floor_plan() -> None:
-    ds = require_dataset()
-    render_page_header("Room floor plan", ds)
-    st.html(floor_plan_html(room_plan(ds)))
+    def _body() -> None:
+        ds = require_dataset()
+        render_page_header("Room floor plan", ds)
+        st.html(floor_plan_html(room_plan(ds)))
+
+    run_with_live_refresh(_body)

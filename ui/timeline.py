@@ -9,7 +9,14 @@ import streamlit as st
 
 from viz import ATTENTION, COMFORT_BOX, LEVEL_COLORS, OK, Timeline, metric_timeline
 
-from .common import render_page_header, require_dataset, style_light_chart, summary_panel_html
+from .common import (
+    is_dark_theme,
+    render_page_header,
+    require_dataset,
+    run_with_live_refresh,
+    style_light_chart,
+    summary_panel_html,
+)
 
 TIME_WINDOWS: dict[str, timedelta | None] = {
     "1 hour": timedelta(hours=1),
@@ -38,15 +45,17 @@ def _timeline_x_axis(span: timedelta) -> alt.Axis:
         return alt.Axis(
             tickCount=12,
             labelExpr="minutes(datum.value) % 10 == 0 ? timeFormat(datum.value, '%H:%M') : ''",
+            labelFlush=True,
         )
     if span <= timedelta(hours=8):
         return alt.Axis(
             tickCount=24,
             labelExpr="minutes(datum.value) % 30 == 0 ? timeFormat(datum.value, '%H:%M') : ''",
+            labelFlush=True,
         )
     if span <= timedelta(hours=36):
-        return alt.Axis(format="%H:%M", tickCount=12)
-    return alt.Axis(format="%b %d", tickCount=8)
+        return alt.Axis(format="%H:%M", tickCount=12, labelFlush=True)
+    return alt.Axis(format="%b %d", tickCount=8, labelFlush=True)
 
 
 def indoor_humidity_zones(series: pd.DataFrame) -> pd.DataFrame:
@@ -146,9 +155,14 @@ def timeline_altair_chart(
                 )
             )
 
+    dark_canvas = is_dark_theme() and not has_zones
+    line_color = "#f1f5f9" if dark_canvas else "#0f1f2b"
+    rule_color = "#cbd5e1" if dark_canvas else "#334155"
+    dot_stroke = "#1e293b" if dark_canvas else "#ffffff"
+
     layers.append(
         alt.Chart(series)
-        .mark_line(color="#0f1f2b", strokeWidth=2.5, tooltip=None)
+        .mark_line(color=line_color, strokeWidth=2.5, tooltip=None)
         .encode(
             x=x_enc,
             y=alt.Y("value:Q", scale=y_scale, title=y_title),
@@ -172,7 +186,7 @@ def timeline_altair_chart(
 
         layers.append(
             alt.Chart(series)
-            .mark_rule(color="#334155", strokeDash=[4, 4], strokeWidth=1.3)
+            .mark_rule(color=rule_color, strokeDash=[4, 4], strokeWidth=1.3)
             .encode(
                 x="time:T",
                 opacity=alt.when(hover).then(alt.value(0.75)).otherwise(alt.value(0)),
@@ -182,7 +196,7 @@ def timeline_altair_chart(
         )
         layers.append(
             alt.Chart(series)
-            .mark_circle(size=95, color="#0f1f2b", stroke="#ffffff", strokeWidth=2.2, tooltip=None)
+            .mark_circle(size=95, color=line_color, stroke=dot_stroke, strokeWidth=2.2, tooltip=None)
             .encode(
                 x="time:T",
                 y=alt.Y("value:Q", scale=y_scale),
@@ -207,7 +221,7 @@ def timeline_altair_chart(
         )
         layers.append(
             alt.Chart(now_df)
-            .mark_circle(size=105, stroke="#ffffff", strokeWidth=2.4, tooltip=None)
+            .mark_circle(size=105, stroke=dot_stroke, strokeWidth=2.4, tooltip=None)
             .encode(
                 x="time:T",
                 y=alt.Y("value:Q", scale=y_scale),
@@ -216,7 +230,7 @@ def timeline_altair_chart(
         )
 
     chart = alt.layer(*layers).properties(height=height)
-    return style_light_chart(chart, right_pad=8)
+    return style_light_chart(chart, right_pad=12, has_bands=has_zones)
 
 
 def _fmt_bound(value: float) -> str:
@@ -290,95 +304,101 @@ def zones_legend_html(zones_df: pd.DataFrame, unit: str, *, active_zone: str = "
 
 
 def render_metric_over_time() -> None:
-    ds = require_dataset()
-    render_page_header("Metric over time", ds)
+    def _body() -> None:
+        ds = require_dataset()
+        render_page_header("Metric over time", ds)
 
-    rooms = list(dict.fromkeys(room for room, _ in ds.streams))
-    default_room = st.session_state.get("selected_room")
-    room_idx = rooms.index(default_room) if default_room in rooms else 0
+        rooms = list(dict.fromkeys(room for room, _ in ds.streams))
+        default_room = st.session_state.get("selected_room")
+        room_idx = rooms.index(default_room) if default_room in rooms else 0
 
-    c1, c2, c3 = st.columns([1.2, 1.2, 1.2], gap="medium")
-    with c1:
-        room = st.selectbox(
-            "Room",
-            options=rooms,
-            index=room_idx,
-            format_func=lambda key: ds.room(key)["label"],
-            filter_mode=None,
-        )
-    room_metrics = [m for r, m in ds.streams if r == room]
-    with c2:
-        metric = st.selectbox(
-            "Metric",
-            options=room_metrics,
-            format_func=lambda key: ds.metric(key)["label"],
-            filter_mode=None,
-        )
-    with c3:
-        window_label = st.selectbox(
-            "Window",
-            options=list(TIME_WINDOWS),
-            index=2,
-            filter_mode=None,
-        )
-
-    tl = metric_timeline(ds, room, metric, last=TIME_WINDOWS[window_label])
-    thresholds = ((8.0, "Alarm level 8.0"),) if metric == "smoke" else ()
-    zones_override = (
-        indoor_humidity_zones(tl.series)
-        if metric == "humidity" and not ds.room(room).get("outdoor")
-        else None
-    )
-    active_zones = tl.zones if zones_override is None else zones_override
-
-    chart_col, info_col = st.columns([3.5, 1.0], gap="large")
-    with chart_col:
-        st.altair_chart(
-            timeline_altair_chart(tl, zones_override=zones_override, thresholds=thresholds),
-            width="stretch",
-            theme=None,
-        )
-    with info_col:
-        if tl.now is not None:
-            stats = []
-            if tl.peak is not None:
-                stats.append(("Peak", f"{tl.peak.value_text} {tl.display_unit} ({tl.peak.time.strftime('%H:%M')})"))
-            if tl.low is not None:
-                stats.append(("Low", f"{tl.low.value_text} {tl.display_unit} ({tl.low.time.strftime('%H:%M')})"))
-            if tl.resampled:
-                stats.append(("Averaged", tl.resampled))
-
-            badge = tl.now.zone or ""
-            level = tl.now.level
-            advice = ""
-            badge_bg = None
-            badge_fg = None
-            if not active_zones.empty:
-                matched = (
-                    active_zones[(active_zones["y0"] <= tl.now.value) & (tl.now.value <= active_zones["y1"])]
-                    if zones_override is not None
-                    else (active_zones[active_zones["label"] == badge] if badge else pd.DataFrame())
-                )
-                if not matched.empty:
-                    row = matched.iloc[0]
-                    badge = str(row["label"])
-                    level = str(row["level"])
-                    advice = str(row["advice"])
-                    badge_bg = str(row["color"])
-                    if badge_bg == "#d4e5f2":
-                        badge_fg = "#1e40af"
-
-            st.html(
-                summary_panel_html(
-                    caption=f"Now, {tl.now.time.strftime('%H:%M')}",
-                    value_text=tl.now.value_text,
-                    unit=tl.display_unit,
-                    badge=badge,
-                    level=level,
-                    badge_bg=badge_bg,
-                    badge_fg=badge_fg,
-                    todo=advice,
-                    stats=stats,
-                )
-                + zones_legend_html(active_zones, tl.display_unit, active_zone=badge)
+        c1, c2, c3 = st.columns([1.2, 1.2, 1.2], gap="medium")
+        with c1:
+            room = st.selectbox(
+                "Room",
+                options=rooms,
+                index=room_idx,
+                format_func=lambda key: ds.room(key)["label"],
+                filter_mode=None,
+                key="timeline_room",
             )
+        room_metrics = [m for r, m in ds.streams if r == room]
+        with c2:
+            metric = st.selectbox(
+                "Metric",
+                options=room_metrics,
+                format_func=lambda key: ds.metric(key)["label"],
+                filter_mode=None,
+                key="timeline_metric",
+            )
+        with c3:
+            window_label = st.selectbox(
+                "Window",
+                options=list(TIME_WINDOWS),
+                index=2,
+                filter_mode=None,
+                key="timeline_window",
+            )
+
+        tl = metric_timeline(ds, room, metric, last=TIME_WINDOWS[window_label])
+        thresholds = ((8.0, "Alarm level 8.0"),) if metric == "smoke" else ()
+        zones_override = (
+            indoor_humidity_zones(tl.series)
+            if metric == "humidity" and not ds.room(room).get("outdoor")
+            else None
+        )
+        active_zones = tl.zones if zones_override is None else zones_override
+
+        chart_col, info_col = st.columns([3.5, 1.0], gap="large")
+        with chart_col:
+            st.altair_chart(
+                timeline_altair_chart(tl, zones_override=zones_override, thresholds=thresholds),
+                width="stretch",
+                theme=None,
+            )
+        with info_col:
+            if tl.now is not None:
+                stats = []
+                if tl.peak is not None:
+                    stats.append(("Peak", f"{tl.peak.value_text} {tl.display_unit} ({tl.peak.time.strftime('%H:%M')})"))
+                if tl.low is not None:
+                    stats.append(("Low", f"{tl.low.value_text} {tl.display_unit} ({tl.low.time.strftime('%H:%M')})"))
+                if tl.resampled:
+                    stats.append(("Averaged", tl.resampled))
+
+                badge = tl.now.zone or ""
+                level = tl.now.level
+                advice = ""
+                badge_bg = None
+                badge_fg = None
+                if not active_zones.empty:
+                    matched = (
+                        active_zones[(active_zones["y0"] <= tl.now.value) & (tl.now.value <= active_zones["y1"])]
+                        if zones_override is not None
+                        else (active_zones[active_zones["label"] == badge] if badge else pd.DataFrame())
+                    )
+                    if not matched.empty:
+                        row = matched.iloc[0]
+                        badge = str(row["label"])
+                        level = str(row["level"])
+                        advice = str(row["advice"])
+                        badge_bg = str(row["color"])
+                        if badge_bg == "#d4e5f2":
+                            badge_fg = "#1e40af"
+
+                st.html(
+                    summary_panel_html(
+                        caption=f"Now, {tl.now.time.strftime('%H:%M')}",
+                        value_text=tl.now.value_text,
+                        unit=tl.display_unit,
+                        badge=badge,
+                        level=level,
+                        badge_bg=badge_bg,
+                        badge_fg=badge_fg,
+                        todo=advice,
+                        stats=stats,
+                    )
+                    + zones_legend_html(active_zones, tl.display_unit, active_zone=badge)
+                )
+
+    run_with_live_refresh(_body)

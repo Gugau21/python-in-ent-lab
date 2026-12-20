@@ -1,5 +1,6 @@
-"""Shared dataset loading, page header, Altair styling and summary card helpers."""
-from collections.abc import Sequence
+"""Shared dataset loading, live refresh, page header, Altair styling and summary card helpers."""
+import json
+from collections.abc import Callable, Sequence
 from datetime import datetime
 from html import escape
 from pathlib import Path
@@ -10,10 +11,34 @@ import streamlit as st
 from viz import LEVEL_COLORS, build_dataset
 
 DATA_DIR = Path("generated")
+LIVE_REFRESH_SECONDS = 2
 
 
-@st.cache_data(ttl=60)
-def load_dataset(folder: str):
+def _data_version(folder: Path) -> tuple[int, int]:
+    """Return (mtime_ns, size) of the primary readings file so the cache invalidates on new rows."""
+    for name in ("readings_wide.csv", "readings.csv", "readings.jsonl"):
+        path = folder / name
+        if path.exists():
+            stat = path.stat()
+            return stat.st_mtime_ns, stat.st_size
+    return (0, 0)
+
+
+def is_live_dataset(folder: Path = DATA_DIR) -> bool:
+    """True if metadata.json indicates the dataset was started with --live."""
+    meta_path = folder / "metadata.json"
+    if not meta_path.exists():
+        return False
+    try:
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        return bool(meta.get("live_from"))
+    except (OSError, ValueError):
+        return False
+
+
+@st.cache_data(max_entries=2, show_spinner=False)
+def load_dataset(folder: str, version: tuple[int, int]):
+    del version  # used only as the cache invalidation key
     return build_dataset(folder)
 
 
@@ -21,7 +46,18 @@ def require_dataset():
     if not DATA_DIR.exists():
         st.error("No data in `generated/`. Run `uv run generate.py --end 2026-12-20T20:00` first.")
         st.stop()
-    return load_dataset(str(DATA_DIR))
+    return load_dataset(str(DATA_DIR), _data_version(DATA_DIR))
+
+
+def run_with_live_refresh(render_fn: Callable[[], None], *, every: int = LIVE_REFRESH_SECONDS) -> None:
+    """Render a page body, auto-refreshing every `every` seconds while live mode is enabled."""
+    interval = every if st.session_state.get("live") else None
+
+    @st.fragment(run_every=interval)
+    def _live_body() -> None:
+        render_fn()
+
+    _live_body()
 
 
 def format_relative_time(
@@ -52,16 +88,42 @@ def format_relative_time(
 def render_page_header(title: str, ds) -> None:
     latest = ds.last.to_pydatetime() if ds.last is not None else None
     dataset_end = datetime.fromisoformat(ds.metadata["end"]) if ds.metadata.get("end") else None
-    subtitle = (
-        f"Latest reading: {format_relative_time(latest, fallback_now=dataset_end)}"
-        if latest
+    is_live = bool(st.session_state.get("live"))
+
+    if latest is None:
+        subtitle = ""
+    elif is_live:
+        subtitle = f"Latest reading: {latest.strftime('%b')} {latest.day}, {latest.strftime('%H:%M')}"
+    else:
+        subtitle = f"Latest reading: {format_relative_time(latest, fallback_now=dataset_end)}"
+
+    live_pill = (
+        """
+        <span style="
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            background: rgba(16, 185, 129, 0.16);
+            color: #10b981;
+            font-size: 11px;
+            font-weight: 700;
+            letter-spacing: 0.05em;
+            padding: 2px 8px;
+            border-radius: 999px;
+        ">
+            <span style="width: 6px; height: 6px; border-radius: 999px; background: #10b981;"></span>
+            LIVE
+        </span>
+        """
+        if is_live
         else ""
     )
+
     st.html(
         f"""
         <div style="
             display: flex;
-            align-items: baseline;
+            align-items: center;
             justify-content: flex-start;
             flex-wrap: wrap;
             gap: 12px;
@@ -69,29 +131,37 @@ def render_page_header(title: str, ds) -> None:
             font-family: system-ui, -apple-system, sans-serif;
         ">
             <h2 style="margin: 0; font-size: 24px; font-weight: 700;">{escape(title)}</h2>
+            {live_pill}
             <span style="font-size: 13px; opacity: 0.7;">{escape(subtitle)}</span>
         </div>
         """
     )
 
 
-def style_light_chart(chart: alt.Chart, *, right_pad: int = 8) -> alt.Chart:
+def is_dark_theme() -> bool:
+    return st.session_state.get("theme", "dark") != "light"
+
+
+def style_light_chart(chart: alt.Chart, *, right_pad: int = 12, has_bands: bool = True) -> alt.Chart:
+    dark = is_dark_theme()
     return (
-        chart.configure(
-            background="#ffffff",
-            padding={"left": 8, "top": 0, "right": right_pad, "bottom": 4},
+        chart.properties(
+            padding={"left": 12, "top": 6, "right": right_pad, "bottom": 6},
+        )
+        .configure(
+            background="transparent" if dark else "#ffffff",
             font="system-ui, -apple-system, sans-serif",
         )
         .configure_view(stroke=None)
         .configure_axis(
-            labelColor="#334155",
-            titleColor="#334155",
+            labelColor="#f1f5f9" if dark else "#334155",
+            titleColor="#f1f5f9" if dark else "#334155",
             labelFontSize=12,
             titleFontSize=12,
             titlePadding=10,
-            gridColor="rgba(15, 23, 42, 0.08)",
-            domainColor="#cbd5e1",
-            tickColor="#cbd5e1",
+            gridColor="rgba(255, 255, 255, 0.10)" if (dark and not has_bands) else "rgba(15, 23, 42, 0.08)",
+            domainColor="rgba(255, 255, 255, 0.22)" if dark else "#cbd5e1",
+            tickColor="rgba(255, 255, 255, 0.28)" if dark else "#cbd5e1",
         )
     )
 
