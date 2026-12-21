@@ -115,7 +115,6 @@ Gives stage 4:
 | `room_plan(ds)` | 4 room cards with their tiles and alerts |
 | `metric_timeline(ds, room, metric, last=...)` | one series with zones, now, peak and low |
 | `vpd_chart(ds)` | VPD points per room, curves and comfort bands |
-| `story_scenarios(ds)` | the four story-day scenarios of slides 8 to 11 |
 | `LEVEL_COLORS`, `format_value` | slide colours per level, values rounded like the slides |
 
 ## 4. Streamlit app (`app.py`, `ui/`)

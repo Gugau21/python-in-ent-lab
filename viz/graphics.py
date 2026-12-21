@@ -146,7 +146,7 @@ class Point:
 
 @dataclass(frozen=True, eq=False)
 class Timeline:
-    """Everything one chart of a metric over time needs (graphic 03 and the scenarios).
+    """Everything one chart of a metric over time needs (graphic 03).
 
     series: time, value, zone, level. Resampled to means when the window has
             more than max_points readings (see `resampled`).

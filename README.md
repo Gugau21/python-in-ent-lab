@@ -20,8 +20,8 @@ generate.py  →  generated/*.csv  →  reader/  →  viz/  →  ui/ + app.py (S
 2. The readers (`reader/`) turn those files into checked records, all at once
    or, in live mode, only the rows added since the last read.
 3. `viz/` shapes the records for the screen: latest values with their badges,
-   time series with zones, VPD and the four story-day scenarios. It returns
-   DataFrames and dataclasses only.
+   time series with zones and VPD comfort data. It returns DataFrames and
+   dataclasses only.
 4. `app.py` and `ui/` render the four dashboard views in Streamlit (live tiles,
    room floor plan, metric over time, and VPD comfort) with a light/dark mode
    toggle.

@@ -1,4 +1,4 @@
-"""Checks for viz/: the rules, the pipeline stages, the graphics and the story-day scenarios.
+"""Checks for viz/: the rules, the pipeline stages and the graphics.
 
 Run with the other checks:  uv run python -m unittest discover -s tests -p "*.py" -v
 """
@@ -18,7 +18,7 @@ from reader import BadDataError
 from viz import (
     ACT, ATTENTION, CO2_ZONES, OK, PM25_ZONES, build_dataset, classify, clean, format_value, humidity_at_vpd,
     latest, live_tiles, load, metric_timeline, pipe, refresh, room_plan, room_timelines, smoke_zones, status_for,
-    story_scenarios, to_frames, vpd_chart, vpd_kpa, window, worst_level, zones_for,
+    to_frames, vpd_chart, vpd_kpa, window, worst_level, zones_for,
 )
 
 CET = timezone(timedelta(hours=1))
@@ -210,7 +210,7 @@ class RefreshTests(unittest.TestCase):
 
 
 class StoryDataTests(unittest.TestCase):
-    """Every graphic and scenario on generated data: the eve of the story day up to its 20:00."""
+    """Every graphic on generated data: the eve of the story day up to its 20:00."""
 
     @classmethod
     def setUpClass(cls):
@@ -305,39 +305,6 @@ class StoryDataTests(unittest.TestCase):
 
         noon = vpd_chart(self.ds, at=at(STORY, "12:00"))
         self.assertTrue((noon.points["time"] == at(STORY, "12:00")).all())
-
-    def test_story_scenarios_match_the_slides(self):
-        scenarios = {s.key: s for s in story_scenarios(self.ds)}
-        self.assertEqual(list(scenarios), ["smog", "smoke", "bedroom_co2", "office_co2"])
-
-        smog = scenarios["smog"]
-        self.assertEqual((smog.headline.zone, smog.badge_level), ("Bad", ACT))
-        self.assertEqual(smog.headline_caption, "NOW, 20:00")
-        self.assertIn("climbed since", smog.shows)
-
-        smoke = scenarios["smoke"]
-        self.assertTrue(6.5 <= smoke.headline.value < 8.0, smoke.headline)
-        self.assertTrue(at(STORY, "18:32") <= smoke.headline.time <= at(STORY, "18:36"))
-        self.assertTrue(smoke.badge.endswith("% of the alarm level"))
-        self.assertIn("warning band at", smoke.shows)
-        self.assertEqual(smoke.thresholds, ((8.0, "Alarm level 8.0"),))
-
-        bedroom = scenarios["bedroom_co2"]
-        self.assertGreater(bedroom.headline.value, 2000)
-        self.assertEqual(bedroom.badge, "Unacceptable")
-        self.assertIn(f"under 1{NNBSP}000", bedroom.shows)
-
-        office = scenarios["office_co2"]
-        self.assertTrue(1300 <= office.headline.value <= 1600, office.headline)
-        self.assertEqual((office.headline_caption, office.badge), ("AT NOON", "Ventilate"))
-        self.assertIn("Fresh air brought it to", office.shows)
-
-        self.assertTrue(all(s.kicker.startswith(f"SCENARIO {s.number} · ") for s in scenarios.values()))
-
-    def test_scenarios_need_the_story_day_and_their_window(self):
-        self.assertEqual(story_scenarios(replace(self.ds, metadata={**self.ds.metadata, "story_day": None})), [])
-        afternoon = pipe(self.ds, window(start=at(STORY, "12:00")))  # no night, no office morning
-        self.assertEqual([s.key for s in story_scenarios(afternoon)], ["smog", "smoke"])
 
 
 if __name__ == "__main__":
