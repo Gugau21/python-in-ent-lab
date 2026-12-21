@@ -278,14 +278,56 @@ def story(day: date, previous: Night | None) -> DayPlan:
     return plan
 
 
+def demo_story(day: date, previous: Night | None) -> DayPlan:
+    """Live-presentation morning story paced for ~2 minutes at --speed 30 (08:10 -> 09:10).
+
+    1. 08:16: wake up with high bedroom CO₂ (>2000 ppm), open bedroom window (0.6) -> CO₂ & temp fall gradually.
+    2. 08:26: while bedroom is still airing, start frying breakfast -> kitchen smoke & CO₂ climb steadily.
+    3. 08:44: bedroom has cooled below 18 °C ("Too cold"), close bedroom window -> temp warms back up.
+    4. 08:52: kitchen smoke nears alarm (~7.3, <8.0) and CO₂ >1100 ppm; open kitchen window + hood -> both fall.
+    """
+    plan = DayPlan(day, "story")
+
+    wake = hm("08:16")
+    _start_day(plan, previous or STORY_NIGHT, wake)
+
+    # 1) Wake up and air the bedroom gradually; 3) close window at 08:44 once it gets too cold (<18 °C).
+    for person in PEOPLE:
+        plan.be(person, "bedroom", wake, hm("08:22"), "active")
+    plan.set(plan.door_open["bedroom"], wake, hm("08:44"), False)
+    plan.open_window("bedroom", wake, hm("08:44"), 0.60)
+
+    # 2) Move to the kitchen and start cooking while the bedroom is still airing (slow burn ramp).
+    for person in PEOPLE:
+        plan.be(person, "kitchen", hm("08:22"), hm("09:10"), "active")
+    plan.cook(hm("08:26"), hm("08:52"), 1.0, "fry")
+    b0, b1 = hm("08:30"), hm("08:52")
+    for m in range(b0, b1):
+        plan.burning[m] = 0.60 * (m - b0 + 1) / (b1 - b0)
+
+    # 4) Near smoke alarm -> open kitchen window and switch on hood so smoke and CO₂ drop smoothly.
+    plan.set(plan.hood, hm("08:52"), hm("09:10"), True)
+    plan.open_window("kitchen", hm("08:52"), hm("09:04"), 0.45)
+
+    # Normal rest of the day if live mode continues running.
+    plan.be("a", "office", hm("09:15"), hm("17:30"), "rest")
+    plan.set(plan.door_open["office"], hm("09:15"), hm("17:30"), False)
+    plan.open_window("office", hm("12:30"), hm("12:40"), 1.0)
+    plan.be("b", None, hm("09:15"), hm("17:45"))
+    _end_day(plan, Night(hm("23:20"), True, 0.0))
+    return plan
+
+
 class Planner:
     """Plans day after day, so last night's bedroom set-up carries into the morning."""
 
     def __init__(self, seed: int, story_days: frozenset[date] = frozenset(),
-                 is_warm=lambda day: day.month in (5, 6, 7, 8, 9)):
+                 is_warm=lambda day: day.month in (5, 6, 7, 8, 9),
+                 story_kind: str = "slides"):
         self.seed = seed
         self.story_days = story_days
         self.is_warm = is_warm
+        self.story_kind = story_kind
         self._plans: dict[date, DayPlan] = {}
 
     def plan(self, day: date) -> DayPlan:
@@ -297,7 +339,7 @@ class Planner:
 
     def _draw(self, day: date, previous: Night | None) -> DayPlan:
         if day in self.story_days:
-            return story(day, previous)
+            return demo_story(day, previous) if self.story_kind == "demo" else story(day, previous)
         rng = random.Random(f"{self.seed}:plan:{day.isoformat()}")
         make = weekend if day.weekday() >= 5 else weekday
         plan = make(day, rng, previous, self.is_warm(day))

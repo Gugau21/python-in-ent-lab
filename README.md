@@ -50,10 +50,11 @@ and `uv.lock`.
 ## Run it
 
 ```bash
-uv run generate.py                              # last 30 days → generated/
-uv run generate.py --end 2026-12-20T20:00       # ends at the time shown on the slides
-uv run generate.py --live --speed 60            # keeps adding readings, 1 simulated minute per second
-uv run streamlit run app.py                     # start the Streamlit dashboard
+uv run generate.py                                                        # last 30 days → generated/
+uv run generate.py --end 2026-12-20T20:00                                 # ends at the time shown on the slides
+uv run generate.py --end 2026-12-20T08:10 --live --speed 30 --story demo  # 2-minute live morning demo
+uv run generate.py --live --speed 60                                      # keeps adding readings, 1 simulated minute per second
+uv run streamlit run app.py                                               # start the Streamlit dashboard
 uv run python -m unittest discover -s tests -p "*.py" -v
 ```
 

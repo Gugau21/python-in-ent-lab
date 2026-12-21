@@ -27,6 +27,8 @@ def story_day_for(start: datetime, end: datetime, choice: str) -> date | None:
     """Which day replays the presentation's story ("auto": the latest one that fits)."""
     if choice == "none":
         return None
+    if choice == "demo":
+        return end.date()
     if choice != "auto":
         return date.fromisoformat(choice)
     day = end.date() if end.strftime("%H:%M") >= STORY_END else end.date() - timedelta(days=1)
@@ -53,7 +55,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--seed", type=int, default=42, help="same seed + same arguments = same data")
     parser.add_argument("--story", default="auto",
                         help="day that replays the presentation's scenarios: auto (latest day "
-                             "whose 20:00 is in range), none, or a date like 2026-12-17")
+                             "whose 20:00 is in range), demo (2-min live morning sequence after 08:10), "
+                             "none, or a date like 2026-12-17")
     parser.add_argument("--out", type=Path, default=DEFAULT_FOLDER, help="output folder (default generated/)")
     parser.add_argument("--jsonl", action="store_true", help="also write readings.jsonl")
     parser.add_argument("--live", action="store_true",
@@ -75,8 +78,10 @@ def main(argv: list[str] | None = None) -> int:
     end = end.replace(second=0, microsecond=0)
     start = end - timedelta(days=args.days)
     story = story_day_for(start, end, args.story)
+    story_kind = "demo" if args.story == "demo" else "slides"
 
-    ticks = simulate(start, seed=args.seed, story_days=[story] if story else [])
+    ticks = simulate(start, seed=args.seed, story_days=[story] if story else [],
+                     story_kind=story_kind)
     ticks = paced(ticks, live_from=end, speed=args.speed) if args.live else until(ticks, end)
 
     metadata = {
@@ -86,11 +91,13 @@ def main(argv: list[str] | None = None) -> int:
         "end": None if args.live else end.isoformat(),
         "live_from": end.isoformat() if args.live else None,
         "every_minutes": args.every,
-        "story_day": story.isoformat() if story else None,
+        "story_day": story.isoformat() if story and story_kind == "slides" else None,
+        "story_kind": story_kind if story else None,
         "arguments": sys.argv[1:] if argv is None else argv,
     }
+    story_label = f"{story} ({story_kind})" if story and story_kind == "demo" else (story or "none")
     print(f"Generating {args.days:g} days, {start:%Y-%m-%d %H:%M} -> {end:%Y-%m-%d %H:%M}"
-          f" (story day: {story or 'none'}) into {args.out}", flush=True)
+          f" (story day: {story_label}) into {args.out}", flush=True)
     clock = time.monotonic()
     went_live = False
 

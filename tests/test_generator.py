@@ -169,6 +169,34 @@ class StoryDayTests(unittest.TestCase):
         self.assertEqual(story_day_for(start, at(STORY, "19:59"), "auto"), STORY - timedelta(days=1))
         self.assertIsNone(story_day_for(at(STORY, "10:00"), at(STORY, "19:00"), "auto"))
         self.assertIsNone(story_day_for(start, at(STORY, "21:00"), "none"))
+        self.assertEqual(story_day_for(start, at(STORY, "08:10"), "demo"), STORY)
+
+    def test_demo_story_morning_sequence(self):
+        demo_day = date(2026, 12, 20)
+        start = at(demo_day - timedelta(days=1), "00:00")
+        ticks = list(until(simulate(start, seed=3411, story_days=[demo_day], story_kind="demo"),
+                           at(demo_day, "09:15")))
+        by_time = {t.time: t.values for t in ticks}
+        val = lambda hhmm, col: by_time[at(demo_day, hhmm)][col]
+
+        # 1) High bedroom CO2 at 08:10, then CO2 and temperature fall gradually after 08:16
+        self.assertGreater(val("08:10", "bedroom_co2"), 2000)
+        self.assertLess(val("08:34", "bedroom_co2"), 1000)
+        self.assertLess(val("08:34", "bedroom_temperature"), val("08:10", "bedroom_temperature"))
+
+        # 2) Cooking starts while bedroom is still airing, pushing smoke and kitchen CO2 up
+        self.assertGreater(val("08:42", "kitchen_smoke"), 2.5)
+        self.assertGreater(val("08:51", "kitchen_co2"), 1000)
+
+        # 3) Bedroom drops below 18 C ("Too cold"), then recovers after closing window at 08:44
+        self.assertLess(val("08:44", "bedroom_temperature"), 18.0)
+        self.assertGreater(val("09:12", "bedroom_temperature"), 18.0)
+
+        # 4) Kitchen nears smoke alarm (<8.0), then smoke and CO2 drop after 08:52 airing/hood
+        smoke_window = [t.values["kitchen_smoke"] for t in ticks if at(demo_day, "08:25") <= t.time <= at(demo_day, "09:10")]
+        self.assertTrue(6.5 <= max(smoke_window) < 8.0, max(smoke_window))
+        self.assertLess(val("09:04", "kitchen_smoke"), 1.0)
+        self.assertLess(val("09:04", "kitchen_co2"), val("08:51", "kitchen_co2") - 300)
 
 
 class FileTests(unittest.TestCase):

@@ -82,7 +82,7 @@ def _truth(house: House, out: Outdoor) -> dict[str, float]:
 
 
 def simulate(start: datetime, seed: int = 42, story_days: Iterable[date] = (),
-             warmup_hours: float = 24.0) -> Iterator[Tick]:
+             warmup_hours: float = 24.0, story_kind: str = "slides") -> Iterator[Tick]:
     """Infinite generator of one Tick per minute, starting at `start`.
 
     `start` must be timezone-aware. The flat is simulated silently for
@@ -97,8 +97,9 @@ def simulate(start: datetime, seed: int = 42, story_days: Iterable[date] = (),
     origin_time = datetime(origin.year, origin.month, origin.day, tzinfo=start.tzinfo)
     first = int((start - origin_time).total_seconds() // 60)
 
-    weather = Weather(seed, origin, story)
-    planner = Planner(seed, story, is_warm=lambda day: day.month in (5, 6, 7, 8, 9))
+    weather = Weather(seed, origin, story if story_kind == "slides" else frozenset())
+    planner = Planner(seed, story, is_warm=lambda day: day.month in (5, 6, 7, 8, 9),
+                      story_kind=story_kind)
     house = House(weather.at(0))
     sensors = Sensors(seed)
 
