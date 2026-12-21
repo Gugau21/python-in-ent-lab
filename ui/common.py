@@ -168,28 +168,6 @@ def render_page_header(title: str, ds) -> None:
     else:
         subtitle = f"Latest reading: {format_relative_time(latest, fallback_now=dataset_end)}"
 
-    live_pill = (
-        """
-        <span style="
-            display: inline-flex;
-            align-items: center;
-            gap: 5px;
-            background: rgba(16, 185, 129, 0.16);
-            color: #10b981;
-            font-size: 11px;
-            font-weight: 700;
-            letter-spacing: 0.05em;
-            padding: 2px 8px;
-            border-radius: 999px;
-        ">
-            <span style="width: 6px; height: 6px; border-radius: 999px; background: #10b981;"></span>
-            LIVE
-        </span>
-        """
-        if is_live
-        else ""
-    )
-
     st.html(
         f"""
         <div style="
@@ -202,7 +180,6 @@ def render_page_header(title: str, ds) -> None:
             font-family: system-ui, -apple-system, sans-serif;
         ">
             <h2 style="margin: 0; font-size: 24px; font-weight: 700;">{escape(title)}</h2>
-            {live_pill}
             <span style="font-size: 13px; opacity: 0.7;">{escape(subtitle)}</span>
         </div>
         """
