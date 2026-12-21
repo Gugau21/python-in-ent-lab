@@ -9,7 +9,7 @@ from pathlib import Path
 import altair as alt
 import streamlit as st
 
-from viz import LEVEL_COLORS, Dataset, build_dataset, refresh
+from viz import LEVEL_COLORS, Dataset, Tile, build_dataset, refresh
 
 DATA_DIR = Path("generated")
 MIN_REFRESH_SECONDS = 1.0
@@ -119,6 +119,16 @@ def run_with_live_refresh(render_fn: Callable[[], None], *, every: float | None 
         render_fn()
 
     _live_body()
+
+
+def badge_text(tile: Tile) -> str:
+    """Short status badge text shared across Live tiles and Room floor plan."""
+    if tile.status is None:
+        return ""
+    label, advice = tile.status.label, tile.status.advice
+    if advice and len(label) + len(advice) <= 22:
+        return f"{label} · {advice.lower()}"
+    return label
 
 
 def format_relative_time(

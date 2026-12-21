@@ -6,7 +6,7 @@ import streamlit as st
 
 from viz import LEVEL_COLORS, OK, RoomCard, Tile, room_plan
 
-from .common import render_page_header, require_dataset, run_with_live_refresh
+from .common import badge_text, render_page_header, require_dataset, run_with_live_refresh
 
 _FLOOR_SLOTS: dict[str, str] = {
     "office": "grid-column: 1; grid-row: 1;",
@@ -23,14 +23,6 @@ _METRIC_SHORT_LABELS: dict[str, str] = {
     "pressure": "Pressure",
     "pm25": "PM2.5",
 }
-
-
-def _room_badge_text(tile: Tile) -> str:
-    if tile.status is None:
-        return ""
-    if tile.status.advice and len(tile.status.advice) <= 18:
-        return tile.status.advice
-    return tile.status.label
 
 
 def floor_plan_html(cards: Sequence[RoomCard]) -> str:
@@ -64,7 +56,7 @@ def floor_plan_html(cards: Sequence[RoomCard]) -> str:
             else:
                 colors = LEVEL_COLORS[tile.level]
                 tooltip = f' title="{escape(tile.status.advice)}"' if tile.status.advice else ""
-                badge = escape(_room_badge_text(tile))
+                badge = escape(badge_text(tile))
                 rows.append(
                     f"""
                     <div style="
