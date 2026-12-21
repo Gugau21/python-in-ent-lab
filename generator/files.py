@@ -4,7 +4,6 @@ One folder (default ``generated/``) holds:
 
     readings.csv        long format, one reading per row (the record columns of docs/ARCHITECTURE.md, part 2)
     readings_wide.csv   one row per minute, one column per stream
-    events.csv          labelled moments: "Window opened", "Food burning!", ...
     metadata.json       how the data was made, plus rooms, metrics and units
     readings.jsonl      (optional) the long format as JSON Lines
 
@@ -23,7 +22,6 @@ from .catalog import COLUMNS, METRICS, ROOMS, STREAMS
 from .stream import Tick, records
 
 LONG_FIELDS = ("time", "room", "sensor_id", "metric", "value", "unit")
-EVENT_FIELDS = ("time", "room", "kind", "label")
 
 
 def write_json_atomic(path: Path, payload: dict) -> None:
@@ -70,19 +68,16 @@ class DatasetWriter:
 
         self._long_file, self._long = open_csv("readings.csv", LONG_FIELDS)
         self._wide_file, self._wide = open_csv("readings_wide.csv", ("time", *COLUMNS))
-        self._events_file, self._events = open_csv("events.csv", EVENT_FIELDS)
         self._jsonl_file = (self.folder / "readings.jsonl").open("w", encoding="utf-8", newline="\n") if self.jsonl else None
         return self
 
     def __exit__(self, *exc):
-        for stream in (self._long_file, self._wide_file, self._events_file, self._jsonl_file):
+        for stream in (self._long_file, self._wide_file, self._jsonl_file):
             if stream is not None:
                 stream.close()
         return False
 
     def write(self, tick: Tick) -> None:
-        for event in tick.events:
-            self._events.writerow((event.time.isoformat(), event.room, event.kind, event.label))
         minute = tick.time.hour * 60 + tick.time.minute
         if minute % self.every:
             return
@@ -95,7 +90,7 @@ class DatasetWriter:
         self.count += 1
 
     def flush(self) -> None:
-        for stream in (self._long_file, self._wide_file, self._events_file, self._jsonl_file):
+        for stream in (self._long_file, self._wide_file, self._jsonl_file):
             if stream is not None:
                 stream.flush()
 

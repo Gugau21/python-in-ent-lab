@@ -122,7 +122,6 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(ds.streams, [("kitchen", "smoke"), ("kitchen", "co2")])  # no streams in metadata
         self.assertEqual(ds.room("kitchen")["label"], "Kitchen")
         self.assertEqual(ds.metric("co2")["display_unit"], "ppm")
-        self.assertTrue(ds.events.empty)  # no events.csv
         self.assertTrue(ds.series("office", "co2").empty)
 
     def test_window_keeps_a_stretch_of_time(self):
@@ -153,7 +152,6 @@ class RefreshTests(unittest.TestCase):
 
     def assertSameData(self, ds, expected):
         pd.testing.assert_frame_equal(ds.readings, expected.readings)
-        pd.testing.assert_frame_equal(ds.events, expected.events)
         self.assertEqual(ds.metadata, expected.metadata)
 
     def test_refresh_follows_a_live_generator(self):
@@ -172,7 +170,6 @@ class RefreshTests(unittest.TestCase):
                 writer.flush()
                 ds = refresh(ds)
         self.assertEqual(ds.last, at(STORY, "18:59"))
-        self.assertIn("burning", set(ds.events["kind"]))  # an event written live
         fresh = build_dataset(self.folder)
         self.assertSameData(ds, fresh)
         self.assertEqual(ds.readings["room"].dtype, fresh.readings["room"].dtype)  # still categories
@@ -277,15 +274,12 @@ class StoryDataTests(unittest.TestCase):
         self.assertEqual(list(tl.zones["label"]), [z.label for z in PM25_ZONES])
         self.assertTrue(all(math.isfinite(v) for v in tl.zones[["y0", "y1"]].to_numpy().ravel()))
         self.assertTrue((tl.zones["y0"] < tl.zones["y1"]).all())
-        self.assertEqual(set(tl.events["kind"]) - {"smog", "front"}, set())
 
-    def test_timeline_window_and_events(self):
+    def test_timeline_window(self):
         tl = metric_timeline(self.ds, "kitchen", "smoke", start=at(STORY, "18:00"), end=at(STORY, "19:00"))
         self.assertIsNone(tl.resampled)
         self.assertEqual(len(tl.series), 61)
         self.assertEqual(tl.series["time"].min(), at(STORY, "18:00"))
-        self.assertIn("Hood on, window open", list(tl.events["label"]))
-        self.assertTrue(tl.events["time"].between(at(STORY, "18:00"), at(STORY, "19:00")).all())
         self.assertEqual(set(tl.series["level"]), {OK, ATTENTION})
         with self.assertRaises(ValueError):
             metric_timeline(self.ds, "balcony", "co2")
@@ -309,38 +303,8 @@ class StoryDataTests(unittest.TestCase):
         widths = (chart.bands["y1"] - chart.bands["y0"]).groupby(chart.bands["temperature"]).sum()
         self.assertTrue(((widths - 100).abs() < 1e-9).all())  # the three bands cover 0-100 %
 
-        boils = self.ds.events[self.ds.events["label"].str.contains("(boil)", regex=False)]
-        boiling = chart.points[chart.points["moment"] == "boiling"]
-        self.assertEqual(len(boiling), 0 if boils.empty else 1)
-        if not boils.empty:
-            self.assertGreaterEqual(boiling["time"].iloc[0], boils["time"].iloc[0])  # during some boiling
-
-        noon = vpd_chart(self.ds, at=at(STORY, "12:00"), include_boiling=False)
+        noon = vpd_chart(self.ds, at=at(STORY, "12:00"))
         self.assertTrue((noon.points["time"] == at(STORY, "12:00")).all())
-
-    def test_vpd_boiling_point_is_the_most_humid_boiling(self):
-        eve = STORY - timedelta(days=1)
-        boilings = [(at(eve, "03:00"), at(eve, "03:20")), (at(STORY, "18:20"), at(STORY, "18:35"))]
-        fake = pd.DataFrame(
-            [{"time": t, "room": "kitchen", "kind": kind, "label": label}
-             for begin, end in boilings
-             for t, kind, label in ((begin, "cooking_start", "Cooking starts (boil)"),
-                                    (end, "cooking_end", "Cooking ends"))])
-        events = pd.concat([self.ds.events, fake]).sort_values("time", kind="stable").reset_index(drop=True)
-        ds = replace(self.ds, events=events)
-        humidity = self.ds.series("kitchen", "humidity")
-        during = [humidity.loc[begin:end + timedelta(minutes=10)] for begin, end in boilings]
-
-        def boiling_point(**kwargs):
-            points = vpd_chart(ds, **kwargs).points
-            return points[points["moment"] == "boiling"].iloc[0]
-
-        wettest = max(during, key=lambda s: s.max())
-        row = boiling_point()
-        self.assertEqual((row["time"], row["humidity"]), (wettest.idxmax(), wettest.max()))
-        self.assertEqual(row["label"], "Kitchen, boiling")
-        row = boiling_point(at=at(eve, "04:00"))  # only the boilings up to `at` count
-        self.assertEqual((row["time"], row["humidity"]), (during[0].idxmax(), during[0].max()))
 
     def test_story_scenarios_match_the_slides(self):
         scenarios = {s.key: s for s in story_scenarios(self.ds)}
@@ -355,9 +319,8 @@ class StoryDataTests(unittest.TestCase):
         self.assertTrue(6.5 <= smoke.headline.value < 8.0, smoke.headline)
         self.assertTrue(at(STORY, "18:32") <= smoke.headline.time <= at(STORY, "18:36"))
         self.assertTrue(smoke.badge.endswith("% of the alarm level"))
-        self.assertIn("minutes after frying began", smoke.shows)
+        self.assertIn("warning band at", smoke.shows)
         self.assertEqual(smoke.thresholds, ((8.0, "Alarm level 8.0"),))
-        self.assertEqual(list(smoke.events["label"]), ["Frying starts", "Hood on, window open"])
 
         bedroom = scenarios["bedroom_co2"]
         self.assertGreater(bedroom.headline.value, 2000)
@@ -367,7 +330,7 @@ class StoryDataTests(unittest.TestCase):
         office = scenarios["office_co2"]
         self.assertTrue(1300 <= office.headline.value <= 1600, office.headline)
         self.assertEqual((office.headline_caption, office.badge), ("AT NOON", "Ventilate"))
-        self.assertIn("10 minutes of fresh air", office.shows)
+        self.assertIn("Fresh air brought it to", office.shows)
 
         self.assertTrue(all(s.kicker.startswith(f"SCENARIO {s.number} · ") for s in scenarios.values()))
 

@@ -3,15 +3,14 @@
     readings.csv        read_long_csv / iter_long_csv        one reading per row
     readings_wide.csv   read_wide_csv / iter_wide_csv        one minute per row, needs metadata.json
     readings.jsonl      read_json_lines / iter_json_lines    one reading per line
-    events.csv          read_events_csv                      labelled moments
     metadata.json       read_metadata_json                   how the data was made, rooms, streams
 
 The three readings formats give the same records in the same order. `iter_*`
 are lazy generators (a month is ~600,000 readings); `read_*` return a list.
 `read_readings` picks the reader from the file.
 
-For live mode, `read_new_readings` and `read_new_events_csv` return only the
-rows added since the last call, plus the ReadPosition to pass next time.
+For live mode, `read_new_readings` returns only the rows added since the last
+call, plus the ReadPosition to pass next time.
 
 A last line without a line break is left out: in live mode the generator may
 be halfway through writing it. Any other bad row stops the reader with a
@@ -23,7 +22,7 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from .validation import EVENT_COLUMNS, READING_COLUMNS, BadDataError, parse_event, parse_record
+from .validation import READING_COLUMNS, BadDataError, parse_record
 
 
 def _finished_lines(stream: Iterable[str]) -> Iterator[str]:
@@ -58,15 +57,6 @@ def _long_records(path: Path, header: list[str], rows: Iterable[tuple[int, list[
     for line, cells in rows:
         try:
             yield parse_record(dict(zip(header, cells)))
-        except BadDataError as error:
-            raise _located(path, line, error) from None
-
-
-def _event_records(path: Path, header: list[str], rows: Iterable[tuple[int, list[str]]]) -> Iterator[dict]:
-    _check_header(path, header, EVENT_COLUMNS)
-    for line, cells in rows:
-        try:
-            yield parse_event(dict(zip(header, cells)))
         except BadDataError as error:
             raise _located(path, line, error) from None
 
@@ -190,15 +180,6 @@ def read_readings(path: str | Path) -> list[dict]:
     return list(iter_readings(path))
 
 
-def read_events_csv(path: str | Path) -> list[dict]:
-    """Event records from events.csv (time, room, kind, label), in file order."""
-    path = Path(path)
-    with path.open(encoding="utf-8", newline="") as stream:
-        rows = _numbered_rows(_finished_lines(stream))
-        _, header = next(rows, (1, []))
-        return list(_event_records(path, header, rows))
-
-
 def read_metadata_json(path: str | Path) -> dict:
     """The generator's metadata.json: seed, time range, story day, rooms, metrics, streams."""
     path = Path(path)
@@ -282,13 +263,3 @@ def read_new_readings(path: str | Path, since: ReadPosition | None = None,
     if "metric" in header:
         return list(_long_records(path, header, rows)), after
     return list(_wide_records(path, header, rows, _wide_layout(path, metadata))), after
-
-
-def read_new_events_csv(path: str | Path,
-                        since: ReadPosition | None = None) -> tuple[list[dict], ReadPosition | None]:
-    """Events written to events.csv after `since`, and the position to pass next time (see read_new_readings)."""
-    path = Path(path)
-    header, lines, first_line, after = _new_lines(path, since, has_header=True)
-    if header is None:
-        return [], after
-    return list(_event_records(path, header, _numbered_rows(lines, first_line))), after

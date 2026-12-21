@@ -7,7 +7,7 @@ the data looks.
     latest(ds)                          one row per stream: newest value, its badge, 3-hour change
     live_tiles(ds)                      graphic 01: a Tile per stream
     room_plan(ds)                       graphic 02: a RoomCard per room
-    metric_timeline(ds, room, metric)   graphic 03: series + zone bands + events + now/peak
+    metric_timeline(ds, room, metric)   graphic 03: series + zone bands + now/peak
     room_timelines(ds, room)            graphic 03 for every metric of a room (click on a room card)
     vpd_chart(ds)                       graphic 04: VPD points, curves and bands
 """
@@ -154,7 +154,6 @@ class Timeline:
             top; open ends are closed just beyond the data, so every band is a
             finite rectangle. Empty for a metric without zones (humidity, pressure,
             balcony temperature).
-    events: time, kind, label. The room's labelled moments in the window (events.csv).
     now, peak, low: the newest, highest and lowest raw reading (never resampled).
     """
     room: str
@@ -164,7 +163,6 @@ class Timeline:
     display_unit: str
     series: pd.DataFrame
     zones: pd.DataFrame
-    events: pd.DataFrame
     now: Point | None
     peak: Point | None
     low: Point | None
@@ -174,7 +172,7 @@ class Timeline:
 def metric_timeline(ds: Dataset, room: str, metric: str, *, start: TimeLike | None = None,
                     end: TimeLike | None = None, last: timedelta | None = None,
                     max_points: int | None = MAX_POINTS, alarm: float = SMOKE_ALARM) -> Timeline:
-    """Graphic 03: one stream over a time window, with its zones and the room's events.
+    """Graphic 03: one stream over a time window, with its zones.
 
     The window is the whole Dataset unless start, end or last is given (see
     pipeline.window). `alarm` is the smoke detector's alarm level.
@@ -224,9 +222,8 @@ def _timeline(ds: Dataset, room: str, metric: str, max_points: int | None, alarm
         "zone": [z.label if z else None for z in found],
         "level": [z.level if z else OK for z in found],
     })
-    events = ds.events.loc[ds.events["room"] == room, ["time", "kind", "label"]].reset_index(drop=True)
     return Timeline(room, room_info["label"], metric, metric_info["label"], metric_info["display_unit"],
-                    series, _zone_bands(zones, raw), events, now, peak, low, rule)
+                    series, _zone_bands(zones, raw), now, peak, low, rule)
 
 
 def _point(metric: str, when: pd.Timestamp, value: float, zones: tuple[Zone, ...]) -> Point:
@@ -268,9 +265,8 @@ def _zone_bands(zones: tuple[Zone, ...], raw: pd.Series) -> pd.DataFrame:
 class VpdChart:
     """Graphic 04: indoor rooms on a temperature x humidity chart with VPD bands.
 
-    points: room, label, moment ("now" | "boiling"), time, temperature, humidity,
-            vpd, vpd_text, zone, level. One "now" row per indoor room, plus the
-            kitchen's most humid minute of any boiling in the data, if there was one.
+    points: room, label, moment ("now"), time, temperature, humidity,
+            vpd, vpd_text, zone, level. One "now" row per indoor room.
     curves: kpa, label ("0.9 kPa"), temperature, humidity. The band edges as lines.
     bands:  temperature, zone, y0, y1, level, color. Humidity range of each band
             at each temperature: an area chart with y=y0, y2=y1, colour by zone.
@@ -285,7 +281,7 @@ class VpdChart:
     focus: str | None
 
 
-def vpd_chart(ds: Dataset, at: TimeLike | None = None, *, include_boiling: bool = True,
+def vpd_chart(ds: Dataset, at: TimeLike | None = None, *,
               temperature_range: tuple[float, float] = (16.0, 30.0), step: float = 0.25) -> VpdChart:
     """Graphic 04: VPD of every indoor room at `at` (default: each room's newest reading).
 
@@ -304,10 +300,6 @@ def vpd_chart(ds: Dataset, at: TimeLike | None = None, *, include_boiling: bool 
         if pd.isna(temp) or pd.isna(hum):
             continue
         rows.append(_vpd_row(room, info["label"], "now", moment, float(temp), float(hum)))
-    if include_boiling:
-        boiling = _boiling_row(ds, when)
-        if boiling:
-            rows.append(boiling)
     points = pd.DataFrame(rows, columns=["room", "label", "moment", "time", "temperature", "humidity",
                                          "vpd", "vpd_text", "zone", "level"])
 
@@ -325,35 +317,6 @@ def _vpd_row(room: str, label: str, moment: str, when: pd.Timestamp, temp: float
     zone = classify(kpa, VPD_ZONES)
     return {"room": room, "label": label, "moment": moment, "time": when, "temperature": temp,
             "humidity": hum, "vpd": kpa, "vpd_text": f"{kpa:.2f}", "zone": zone.label, "level": zone.level}
-
-
-def _boiling_row(ds: Dataset, until: pd.Timestamp | None) -> dict | None:
-    """The kitchen's most humid minute while boiling (cooking_start "(boil)" to cooking_end + 10 min).
-
-    Takes the most humid of all boilings in the data (up to `until`): usually
-    one without the cooker hood, the case slide 12 warns about.
-    """
-    events = ds.events[ds.events["room"] == "kitchen"]
-    starts = events[(events["kind"] == "cooking_start") & events["label"].str.contains("(boil)", regex=False)]
-    if until is not None:
-        starts = starts[starts["time"] <= until]
-    humidity = ds.series("kitchen", "humidity")
-    ends = events.loc[events["kind"] == "cooking_end", "time"]
-    best = None
-    for begin in starts["time"]:
-        later = ends[ends > begin]
-        finish = (later.iloc[0] if not later.empty else begin + timedelta(minutes=30)) + timedelta(minutes=10)
-        during = humidity.loc[begin:finish]
-        if not during.empty and (best is None or during.max() > best.max()):
-            best = during
-    if best is None:
-        return None
-    moment = best.idxmax()
-    temp = ds.series("kitchen", "temperature").asof(moment)
-    if pd.isna(temp):
-        return None
-    return _vpd_row("kitchen", f"{ds.room('kitchen')['label']}, boiling", "boiling", moment,
-                    float(temp), float(best.max()))
 
 
 def _vpd_curves(temperatures: list[float]) -> pd.DataFrame:

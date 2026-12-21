@@ -11,8 +11,8 @@ from pathlib import Path
 from generator import METRICS, simulate, until
 from generator.files import write_dataset
 from reader import (
-    UNIT_OF_METRIC, BadDataError, ReadPosition, iter_readings, parse_event, parse_record,
-    read_events_csv, read_json_lines, read_long_csv, read_metadata_json, read_new_events_csv, read_new_readings,
+    UNIT_OF_METRIC, BadDataError, ReadPosition, iter_readings, parse_record,
+    read_json_lines, read_long_csv, read_metadata_json, read_new_readings,
     read_readings, read_wide_csv,
 )
 
@@ -73,12 +73,6 @@ class ParseRecordTests(unittest.TestCase):
     def test_numbers_from_json_are_accepted(self):
         self.assertEqual(parse_record({**GOOD, "value": 7})["value"], 7.0)
 
-    def test_events(self):
-        raw = {"time": "2026-12-20T18:36:00+01:00", "room": "kitchen", "kind": "hood_on", "label": "Hood on"}
-        self.assertEqual(parse_event(raw), raw)
-        with self.assertRaises(BadDataError):
-            parse_event({**raw, "kind": ""})
-
 
 class GeneratedFileTests(unittest.TestCase):
     """Read real generator output: two hours ending at the slides' 'now'."""
@@ -118,9 +112,7 @@ class GeneratedFileTests(unittest.TestCase):
         self.assertAlmostEqual(last["balcony", "pm25"], 92, delta=5)
         self.assertAlmostEqual(last["balcony", "pressure"], 1003, delta=1.5)
 
-    def test_events_and_metadata(self):
-        kinds = {e["kind"] for e in read_events_csv(self.folder / "events.csv")}
-        self.assertIn("burning", kinds)
+    def test_metadata(self):
         metadata = read_metadata_json(self.folder / "metadata.json")
         self.assertEqual(metadata["seed"], 42)
         self.assertEqual(len(metadata["streams"]), 14)
@@ -148,9 +140,6 @@ class GeneratedFileTests(unittest.TestCase):
     def test_live_readings_add_up_to_the_whole_file(self):
         for name in ("readings.csv", "readings_wide.csv", "readings.jsonl"):
             self.grow(name, read_new_readings, read_readings)
-
-    def test_live_events_add_up_to_the_whole_file(self):
-        self.grow("events.csv", read_new_events_csv, read_events_csv)
 
 
 class BrokenFileTests(unittest.TestCase):

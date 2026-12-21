@@ -28,7 +28,7 @@ uv run generate.py --live --speed 60                 # then keep adding one minu
 | `--story auto` | auto | Which day replays the presentation's scenarios. `auto` picks the latest day whose 20:00 is in the history, `none` turns it off, a date like `2026-12-21` picks that day (it may also fall in the live part). |
 | `--live` | off | After the history, keep generating new minutes and appending them to the files until Ctrl+C. |
 | `--speed 60` | 1 | Live mode only: simulated minutes per real minute. 1 is real time, 30 is one minute every 2 s, 60 one per second. |
-| `--every 5` | 1 | Write a reading only every N minutes (1, 2, 5, 10, 15, 30 or 60). The simulation still runs every minute, and events are always written. |
+| `--every 5` | 1 | Write a reading only every N minutes (1, 2, 5, 10, 15, 30 or 60). The simulation still runs every minute. |
 | `--jsonl` | off | Also write `readings.jsonl`. |
 | `--out folder` | `generated/` | Where the files go. Existing files there are overwritten. |
 | `--utc-offset +01:00` | +01:00 | Timezone of the flat, written into every timestamp. |
@@ -39,7 +39,7 @@ Thirty days take about 4 seconds: 43,200 rows in `readings_wide.csv` and 604,800
 
 The generator is built on Python generators. A function with `yield` in its body does not run when called: it returns a generator object, and its code runs only when someone asks for the next value with `next()` (a `for` loop does this). At each `yield` the function pauses with all its local variables kept, and the next `next()` continues from there.
 
-[simulate](../generator/stream.py#L94) is such a function with an endless loop. Each request runs one more simulated minute and yields a `Tick`: the time, 14 sensor values and the events of that minute. Because it only works when asked, an endless stream is fine. Small functions in `stream.py` take a stream and return a stream, so they chain:
+[simulate](../generator/stream.py#L84) is such a function with an endless loop. Each request runs one more simulated minute and yields a `Tick`: the time and 14 sensor values of that minute. Because it only works when asked, an endless stream is fine. Small functions in `stream.py` take a stream and return a stream, so they chain:
 
 ```python
 ticks = simulate(start, seed=42)   # endless: one Tick per minute
@@ -57,7 +57,7 @@ plan = planner.plan(day)            # routine.py: who is where, which windows ar
 out = weather.at(i)                 # weather.py: the weather on the balcony this minute
 house.step(plan, minute, out, ...)  # house.py: the air in every room, one minute forward
 values = sensors.read(...)          # stream.py: noise and rounding, as a real sensor would
-yield Tick(now, values, events)
+yield Tick(now, values)
 ```
 
 `catalog.py` lists what exists: 4 rooms, 6 metrics with units and decimals, and the 14 streams `(room, metric)` with column names like `office_co2`. Every other module takes rooms and units from here.
@@ -82,7 +82,6 @@ Gives stage 2 these files:
 |---|---|
 | `readings.csv` | one reading per row: `time, room, sensor_id, metric, value, unit` |
 | `readings_wide.csv` | one minute per row: `time` and 14 columns like `office_co2` |
-| `events.csv` | labelled moments: `time, room, kind, label` ("Window opened", "Food burning!") |
 | `metadata.json` | seed, time range, `story_day`, `live_from`, and the rooms, metrics and units |
 
 ## 2. Readers (`reader/`)
@@ -94,9 +93,8 @@ Gives stage 3:
 | Function | Returns |
 |---|---|
 | `read_readings(path)` | all readings of any readings file as a list of dicts (`iter_readings` is the lazy version) |
-| `read_events_csv(path)` | all events as a list of dicts |
 | `read_metadata_json(path)` | `metadata.json` as a dict |
-| `read_new_readings(path, position)`, `read_new_events_csv(path, position)` | live mode: only the rows added since `position`, plus the new position |
+| `read_new_readings(path, position)` | live mode: only the rows added since `position`, plus the new position |
 | `BadDataError` | the error for a bad row or a rewritten file |
 
 A record looks like `{"time": "2026-12-20T18:34:00+01:00", "room": "kitchen", "sensor_id": "station-kitchen", "metric": "smoke", "value": 7.12, "unit": "%obs/m"}`.
@@ -111,11 +109,11 @@ Gives stage 4:
 
 | Function | Returns |
 |---|---|
-| `build_dataset(folder)` | a `Dataset`: readings and events as DataFrames, plus metadata |
+| `build_dataset(folder)` | a `Dataset`: readings as a DataFrame, plus metadata |
 | `refresh(ds)` | the same `Dataset` plus the rows written since it was read |
 | `live_tiles(ds)` | 14 tiles: newest value, unit, status badge |
 | `room_plan(ds)` | 4 room cards with their tiles and alerts |
-| `metric_timeline(ds, room, metric, last=...)` | one series with zones, events, now, peak and low |
+| `metric_timeline(ds, room, metric, last=...)` | one series with zones, now, peak and low |
 | `vpd_chart(ds)` | VPD points per room, curves and comfort bands |
 | `story_scenarios(ds)` | the four story-day scenarios of slides 8 to 11 |
 | `LEVEL_COLORS`, `format_value` | slide colours per level, values rounded like the slides |

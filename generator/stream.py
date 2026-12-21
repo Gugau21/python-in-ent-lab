@@ -2,9 +2,8 @@
 
     simulate(start)  -> Tick, Tick, Tick, ...   one per simulated minute, forever
 
-A Tick holds all 14 readings of one minute plus any labelled events (window
-opened, food burning, front arriving). Everything else is a small function that
-takes a stream and gives back a stream, so you compose them like a pipeline:
+A Tick holds all 14 readings of one minute. Everything else is a small function
+that takes a stream and gives back a stream, so you compose them like a pipeline:
 
     ticks = simulate(start, seed=42)
     ticks = until(ticks, end)          # make it finite
@@ -42,18 +41,9 @@ SMOKE_BASELINE = 0.06  # an optical smoke sensor never reads exactly zero
 
 
 @dataclass(frozen=True)
-class Event:
-    time: datetime
-    room: str
-    kind: str   # window_open, window_close, cooking_start, burning, hood_on, wake, sleep, front, ...
-    label: str  # short text for a chart annotation
-
-
-@dataclass(frozen=True)
 class Tick:
     time: datetime
     values: dict[str, float]  # column ("office_co2", ...) -> reading
-    events: tuple[Event, ...] = ()
 
 
 class Sensors:
@@ -111,8 +101,6 @@ def simulate(start: datetime, seed: int = 42, story_days: Iterable[date] = (),
     planner = Planner(seed, story, is_warm=lambda day: day.month in (5, 6, 7, 8, 9))
     house = House(weather.at(0))
     sensors = Sensors(seed)
-    events_today: dict[int, list] = {}
-    events_day = -1
 
     for i in itertools.count():
         d, minute = divmod(i, DAY)
@@ -121,17 +109,12 @@ def simulate(start: datetime, seed: int = 42, story_days: Iterable[date] = (),
         house.step(plan, minute, out, weather.heating_season(i))
         if i < first:
             continue
-        if d != events_day:
-            events_today, events_day = {}, d
-            for e in [*plan.events, *weather.events(d)]:
-                events_today.setdefault(e.minute, []).append(e)
         now = origin_time + timedelta(minutes=i)
         values = {
             column: sensors.read(column, column.split("_", 1)[1], truth)
             for column, truth in _truth(house, out).items()
         }
-        events = tuple(Event(now, e.room, e.kind, e.label) for e in events_today.get(minute, ()))
-        yield Tick(now, values, events)
+        yield Tick(now, values)
 
 
 # --------------------------------------------------- stream -> stream helpers
@@ -154,11 +137,6 @@ def records(ticks: Iterable[Tick]) -> Iterator[dict]:
                 "value": value,
                 "unit": METRICS[metric].unit,
             }
-
-
-def events(ticks: Iterable[Tick]) -> Iterator[Event]:
-    """Only the labelled moments of the stream."""
-    return (event for tick in ticks for event in tick.events)
 
 
 def paced(ticks: Iterable[Tick], live_from: datetime, speed: float = 1.0,

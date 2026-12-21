@@ -8,7 +8,7 @@ steps compose like the generator's stream helpers (generator/stream.py):
     tiles = pipe("generated", load, to_frames, clean, live_tiles)  # shapers are stages too
     ds = refresh(ds)                                             # live mode: add the new rows
 
-    load        folder   -> RawData   the readers' records, events and metadata (reader/)
+    load        folder   -> RawData   the readers' records and metadata (reader/)
     to_frames   RawData  -> Dataset   records -> pandas, times in the flat's local time
     clean       Dataset  -> Dataset   sort by time, drop duplicate readings
     window(...) Dataset  -> Dataset   keep one stretch of time (a stage factory)
@@ -27,8 +27,8 @@ from pathlib import Path
 import pandas as pd
 
 from reader import (
-    EVENT_COLUMNS, READING_COLUMNS, UNIT_OF_METRIC, BadDataError, ReadPosition, read_metadata_json,
-    read_new_events_csv, read_new_readings,
+    READING_COLUMNS, UNIT_OF_METRIC, BadDataError, ReadPosition, read_metadata_json,
+    read_new_readings,
 )
 
 #: Readings files `load` looks for, fastest to read first.
@@ -49,30 +49,25 @@ def pipe(value, *stages: Callable):
 class RawData:
     """What the readers returned, untouched, and where they stopped reading."""
     records: list[dict]
-    events: list[dict]
     metadata: dict
     source: Path | None = None               # the readings file the records came from
     readings_at: ReadPosition | None = None  # where the readers stopped, for `refresh`
-    events_at: ReadPosition | None = None
 
 
 @dataclass(frozen=True, eq=False)
 class Dataset:
-    """Readings and events as DataFrames, plus metadata.json.
+    """Readings as a DataFrame, plus metadata.json.
 
     readings: time (tz-aware, the flat's local offset), room, sensor_id, metric, value, unit
-    events:   time, room, kind, label
 
-    `source`, `readings_at` and `events_at` say which file was read and how far,
-    so `refresh` can read only the rows added after that.
+    `source` and `readings_at` say which file was read and how far, so `refresh`
+    can read only the rows added after that.
     """
     readings: pd.DataFrame
-    events: pd.DataFrame
     metadata: dict
     tz: tzinfo
     source: Path | None = None
     readings_at: ReadPosition | None = None
-    events_at: ReadPosition | None = None
 
     # ---- what the data covers -------------------------------------------------
     @property
@@ -138,10 +133,10 @@ class Dataset:
 # ---- the stages -----------------------------------------------------------------
 
 def load(folder: str | Path) -> RawData:
-    """Read a generator folder with the readers: readings, events.csv and metadata.json.
+    """Read a generator folder with the readers: readings and metadata.json.
 
-    Takes the first readings file found in READINGS_FILES. A missing events.csv
-    gives no events; bad rows raise reader.BadDataError, as in the readers.
+    Takes the first readings file found in READINGS_FILES. Bad rows raise
+    reader.BadDataError, as in the readers.
     """
     folder = Path(folder)
     path = next((folder / name for name in READINGS_FILES if (folder / name).exists()), None)
@@ -149,32 +144,29 @@ def load(folder: str | Path) -> RawData:
         raise FileNotFoundError(f"{folder}: no {', '.join(READINGS_FILES)}; run `uv run generate.py` first")
     metadata = read_metadata_json(folder / "metadata.json")
     records, readings_at = read_new_readings(path, None, metadata)  # from the start: the whole file
-    events_path = folder / "events.csv"
-    events, events_at = read_new_events_csv(events_path) if events_path.exists() else ([], None)
-    return RawData(records, events, metadata, path, readings_at, events_at)
+    return RawData(records, metadata, path, readings_at)
 
 
 def to_frames(raw: RawData) -> Dataset:
-    """Turn the records into DataFrames.
+    """Turn the records into a DataFrame.
 
     Times become tz-aware Timestamps in the flat's offset (the one the files are
     written in), so 18:34 in the file is 18:34 here. Text columns become
     categories: a month is ~600,000 rows but only 14 streams.
     """
     tz = _flat_timezone(raw)
-    return Dataset(_readings_frame(raw.records, tz), _events_frame(raw.events, tz), raw.metadata, tz,
-                   raw.source, raw.readings_at, raw.events_at)
+    return Dataset(_readings_frame(raw.records, tz), raw.metadata, tz, raw.source, raw.readings_at)
 
 
 def clean(ds: Dataset) -> Dataset:
     """Sort by time (stable, so the stream order within a minute stays) and drop duplicate
     readings of one stream at one time, keeping the last one written."""
-    return replace(ds, readings=_clean_readings(ds.readings), events=_clean_events(ds.events))
+    return replace(ds, readings=_clean_readings(ds.readings))
 
 
 def window(start: TimeLike | None = None, end: TimeLike | None = None, *,
            last: timedelta | None = None) -> Callable[[Dataset], Dataset]:
-    """A stage that keeps readings and events with start <= time <= end.
+    """A stage that keeps readings with start <= time <= end.
 
     `end` defaults to the newest reading; `last` sets start to end - last.
     Naive times and dates are taken in the flat's local time.
@@ -190,7 +182,7 @@ def window(start: TimeLike | None = None, end: TimeLike | None = None, *,
             low = high - last
         else:
             low = None
-        return replace(ds, readings=_between(ds.readings, low, high), events=_between(ds.events, low, high))
+        return replace(ds, readings=_between(ds.readings, low, high))
     return stage
 
 
@@ -200,7 +192,7 @@ def build_dataset(folder: str | Path) -> Dataset:
 
 
 def refresh(ds: Dataset) -> Dataset:
-    """Live mode: `ds` plus the readings and events the generator wrote since they were read.
+    """Live mode: `ds` plus the readings the generator wrote since they were read.
 
     Reads only the new rows (reader.read_new_readings), so a refresh costs
     milliseconds where build_dataset costs seconds. Returns `ds` itself when
@@ -215,18 +207,14 @@ def refresh(ds: Dataset) -> Dataset:
         return build_dataset(folder)
     try:
         records, readings_at = read_new_readings(ds.source, ds.readings_at, ds.metadata)
-        events_path = folder / "events.csv"
-        events, events_at = (read_new_events_csv(events_path, ds.events_at) if events_path.exists()
-                             else ([], ds.events_at))
     except BadDataError:
         return build_dataset(folder)  # a rewritten file; a really bad row raises again here
-    if not records and not events:
-        if (readings_at, events_at) == (ds.readings_at, ds.events_at):
+    if not records:
+        if readings_at == ds.readings_at:
             return ds
-        return replace(ds, readings_at=readings_at, events_at=events_at)  # only blank lines were added
+        return replace(ds, readings_at=readings_at)  # only blank lines were added
     readings = _append(ds.readings, _clean_readings(_readings_frame(records, ds.tz)), _clean_readings)
-    events_frame = _append(ds.events, _clean_events(_events_frame(events, ds.tz)), _clean_events)
-    return replace(ds, readings=readings, events=events_frame, readings_at=readings_at, events_at=events_at)
+    return replace(ds, readings=readings, readings_at=readings_at)
 
 
 # ---- helpers --------------------------------------------------------------------
@@ -240,20 +228,10 @@ def _readings_frame(records: list[dict], tz: tzinfo) -> pd.DataFrame:
     return readings
 
 
-def _events_frame(events: list[dict], tz: tzinfo) -> pd.DataFrame:
-    frame = pd.DataFrame.from_records(events, columns=list(EVENT_COLUMNS))
-    frame["time"] = _to_times(frame["time"], tz)
-    return frame
-
-
 def _clean_readings(readings: pd.DataFrame) -> pd.DataFrame:
     return (readings.sort_values("time", kind="stable")
             .drop_duplicates(["time", "room", "metric"], keep="last")
             .reset_index(drop=True))
-
-
-def _clean_events(events: pd.DataFrame) -> pd.DataFrame:
-    return events.sort_values("time", kind="stable").drop_duplicates().reset_index(drop=True)
 
 
 def _append(old: pd.DataFrame, new: pd.DataFrame, clean_frame: Callable[[pd.DataFrame], pd.DataFrame]) -> pd.DataFrame:
@@ -266,7 +244,7 @@ def _append(old: pd.DataFrame, new: pd.DataFrame, clean_frame: Callable[[pd.Data
         return old
     if old.empty:
         return new
-    categories = [c for c in old.columns if isinstance(old[c].dtype, pd.CategoricalDtype)]  # none in events
+    categories = [c for c in old.columns if isinstance(old[c].dtype, pd.CategoricalDtype)]
     new = new.copy()
     for column in categories:
         if set(new[column].cat.categories) <= set(old[column].cat.categories):

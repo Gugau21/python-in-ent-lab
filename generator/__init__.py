@@ -6,9 +6,9 @@ Stream in code:   from generator.stream import simulate, until, records
 Only the standard library is used.
 """
 from .catalog import COLUMNS, INDOOR_ROOMS, METRICS, ROOMS, STREAMS
-from .stream import Event, Tick, events, paced, records, simulate, until
+from .stream import Tick, paced, records, simulate, until
 
 __all__ = [
     "COLUMNS", "INDOOR_ROOMS", "METRICS", "ROOMS", "STREAMS",
-    "Event", "Tick", "events", "paced", "records", "simulate", "until",
+    "Tick", "paced", "records", "simulate", "until",
 ]

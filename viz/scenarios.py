@@ -8,12 +8,12 @@ slides) and "what to do".
 
     for s in story_scenarios(ds):
         s.kicker, s.title           # "SCENARIO 2 · KITCHEN · SMOKE DENSITY", "Smoky cooking ..."
-        s.timeline                  # graphics.Timeline: series, zones, events, now, peak
+        s.timeline                  # graphics.Timeline: series, zones, now, peak
         s.headline_caption          # "PEAK, 18:34"
         s.headline.value_text       # "7.2"
         s.badge, s.badge_level      # "90 % of the alarm level", "attention"
         s.shows, s.todo             # the two paragraphs of the side panel
-        s.events, s.marks, s.thresholds   # what to annotate on the chart
+        s.marks, s.thresholds       # what to annotate on the chart
 """
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -51,7 +51,6 @@ class Scenario:
     shows: str                # "What the graph shows", computed from the data
     todo: str                 # "What to do"
     source_note: str          # footnote: where the zones come from
-    events: pd.DataFrame      # time, kind, label: the moments to annotate (part of timeline.events)
     marks: tuple[Mark, ...]   # labelled points
     thresholds: tuple[tuple[float, str], ...] = ()   # horizontal lines: (value, label)
 
@@ -93,7 +92,6 @@ def _smog(ds: Dataset, day: date, alarm: float) -> Scenario | None:
         "smog", 1, _kicker(ds, 1, "balcony", "pm25"), "Bad outdoor air: the last point is red",
         "balcony", "pm25", tl, now, f"NOW, {now.time:%H:%M}", f"{now.zone} (GIOŚ index)", now.level,
         shows, todo, "Zones: Polish air quality index (GIOŚ) bands for PM2.5, in µg/m³.",
-        _events(tl, "smog"),
         (Mark(now.time, now.value, f"Now: {now.value_text}, in “{now.zone}”", now.level),),
     )
 
@@ -106,22 +104,15 @@ def _smoke(ds: Dataset, day: date, alarm: float) -> Scenario | None:
     tl = metric_timeline(ds, "kitchen", "smoke", start=start, end=end, alarm=alarm)
     peak, warning = tl.peak, alarm / 2
     raw = _raw(ds, "kitchen", "smoke", start, end)
-    cooking = _first_event(tl, "cooking_start")
 
     if peak.value >= alarm:
         shows = f"Smoke reached the alarm level at {_first_at_least(raw, alarm):%H:%M}."
     else:
-        after = raw if cooking is None else raw[raw.index >= cooking["time"]]
-        crossing = _first_at_least(after, warning)
+        crossing = _first_at_least(raw, warning)
         if crossing is None:
             shows = f"Smoke stayed in the normal band; the peak was {peak.value_text} % obs/m."
         else:
-            if cooking is None:
-                lead = f"at {crossing:%H:%M}"
-            else:
-                what = "frying" if "fry" in cooking["label"].lower() else "cooking"
-                lead = f"{_minutes(crossing - cooking['time'])} minutes after {what} began"
-            shows = (f"Smoke crossed into the warning band {lead} and stopped "
+            shows = (f"Smoke crossed into the warning band at {crossing:%H:%M} and stopped "
                      f"{alarm - peak.value:.1f} below the alarm line.")
     return Scenario(
         "smoke", 2, _kicker(ds, 2, "kitchen", "smoke"), "Smoky cooking almost set off the alarm",
@@ -129,7 +120,6 @@ def _smoke(ds: Dataset, day: date, alarm: float) -> Scenario | None:
         f"{round(100 * peak.value / alarm)} % of the alarm level", peak.level,
         shows, "Open window; cooker hood on",
         f"The {alarm:.1f} % obs/m alarm level is an example; the real one comes from the detector's datasheet.",
-        _events(tl, "cooking_start", "hood_on"),
         (Mark(peak.time, peak.value, f"Peak {peak.value_text}", peak.level),),
         ((alarm, f"Alarm level {alarm:.1f}"),),
     )
@@ -154,19 +144,17 @@ def _bedroom_co2(ds: Dataset, day: date, alarm: float) -> Scenario | None:
         shows += f" and {format_value('co2', 2000)} at {over_2000:%H:%M}." if over_2000 is not None else "."
         marks.append(Mark(over_1000, float(raw.loc[over_1000]),
                           f"{format_value('co2', 1000)} ppm at {over_1000:%H:%M}", ATTENTION))
-    opened = _first_event(tl, "window_open")
-    if opened is not None:
-        cleared = raw[(raw.index > opened["time"]) & (raw < 1000)]
-        if not cleared.empty and raw.loc[:opened["time"]].iloc[-1] >= 1000:
-            shows += (f" An open window brought it under {format_value('co2', 1000)} in "
-                      f"{_minutes(cleared.index[0] - opened['time'])} minutes.")
+    cleared = raw[(raw.index > peak.time) & (raw < 1000)]
+    if not cleared.empty and peak.value >= 1000:
+        shows += (f" Airing brought it under {format_value('co2', 1000)} in "
+                  f"{_minutes(cleared.index[0] - peak.time)} minutes.")
     marks.append(Mark(peak.time, peak.value, f"{peak.value_text} ppm", peak.level))
     return Scenario(
         "bedroom_co2", 3, _kicker(ds, 3, "bedroom", "co2"), "CO₂ builds up in the bedroom overnight",
         "bedroom", "co2", tl, peak, f"PEAK, {peak.time:%H:%M}", peak.zone, peak.level, shows,
         "Air the bedroom right after waking; leave a window ajar or the door open at night.",
         "Zones: German Environment Agency (UBA) guide values for indoor CO₂.",
-        _events(tl, "sleep", "window_open"), tuple(marks),
+        tuple(marks),
     )
 
 
@@ -178,29 +166,26 @@ def _office_co2(ds: Dataset, day: date, alarm: float) -> Scenario | None:
     tl = metric_timeline(ds, "office", "co2", start=start, end=end, alarm=alarm)
     raw = _raw(ds, "office", "co2", start, end)
     first_time, first_value = raw.index[0], float(raw.iloc[0])
-    opened = _first_event(tl, "window_open")
-    before = raw[raw.index < opened["time"]] if opened is not None else raw.iloc[0:0]
+    drops = raw[raw.diff() <= -30]
 
-    if before.empty:
+    if drops.empty:
         headline = tl.now
         caption = f"NOW, {headline.time:%H:%M}"
         shows = (f"Nobody aired the office: CO₂ went from {format_value('co2', first_value)} "
                  f"to {headline.value_text} ppm.")
     else:
-        headline = point_at(ds, "office", "co2", before.index[-1], alarm=alarm)
+        airing_start = drops.index[0]
+        before = raw[raw.index < airing_start]
+        headline = point_at(ds, "office", "co2", before.index[-1], alarm=alarm) if not before.empty else tl.now
         noon = _at(ds, day, "12:00")
-        near_noon = abs(opened["time"] - noon) <= timedelta(minutes=15)
+        near_noon = abs(airing_start - noon) <= timedelta(minutes=15)
         caption = "AT NOON" if near_noon else f"BEFORE AIRING, {headline.time:%H:%M}"
-        closed = _first_event(tl, "window_close", after=opened["time"])
-        airing_end = closed["time"] if closed is not None else opened["time"] + timedelta(minutes=30)
-        after = raw.loc[opened["time"]:airing_end + timedelta(minutes=15)]
-        hours = round((opened["time"] - first_time) / timedelta(hours=1))
+        after = raw.loc[airing_start:airing_start + timedelta(minutes=30)]
+        hours = round((airing_start - first_time) / timedelta(hours=1))
         shows = (f"{hours} hours of work took CO₂ from {format_value('co2', first_value)} "
                  f"to {headline.value_text} ppm.")
         if not after.empty:
-            airing = (f"{_minutes(airing_end - opened['time'])} minutes of fresh air"
-                      if closed is not None else "Fresh air")
-            shows += f" {airing} brought it to {format_value('co2', float(after.min()))}."
+            shows += f" Fresh air brought it to {format_value('co2', float(after.min()))}."
     marks = (Mark(headline.time, headline.value, f"{headline.value_text} ppm", headline.level),)
     if tl.now.time != headline.time:
         marks += (Mark(tl.now.time, tl.now.value, f"{tl.now.value_text} ppm", tl.now.level),)
@@ -209,7 +194,7 @@ def _office_co2(ds: Dataset, day: date, alarm: float) -> Scenario | None:
         "office", "co2", tl, headline, caption, headline.zone, headline.level, shows,
         f"Air for 5–10 minutes when CO₂ reaches the “Ventilate” zone ({format_value('co2', 1000)} ppm).",
         "Zones: UBA guide values for CO₂.",
-        _events(tl, "window_open"), marks,
+        marks,
     )
 
 
@@ -237,17 +222,6 @@ def _raw(ds: Dataset, room: str, metric: str, start: pd.Timestamp, end: pd.Times
 def _first_at_least(values: pd.Series, threshold: float) -> pd.Timestamp | None:
     hits = values[values >= threshold]
     return None if hits.empty else hits.index[0]
-
-
-def _first_event(tl: Timeline, kind: str, after: pd.Timestamp | None = None) -> dict | None:
-    events = tl.events[tl.events["kind"] == kind]
-    if after is not None:
-        events = events[events["time"] > after]
-    return None if events.empty else events.iloc[0].to_dict()
-
-
-def _events(tl: Timeline, *kinds: str) -> pd.DataFrame:
-    return tl.events[tl.events["kind"].isin(kinds)].reset_index(drop=True)
 
 
 def _minutes(span: timedelta) -> int:
