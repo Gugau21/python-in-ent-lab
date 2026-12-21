@@ -20,7 +20,7 @@ from datetime import date, timedelta
 from math import exp, log, pi, sin
 
 from .physics import bump, hour_bump
-from .routine import DAY, Event, hm
+from .routine import DAY, hm
 
 # Monthly normals:  mean °C, daily swing °C, mean RH %, typical PM2.5 µg/m³
 CLIMATE = {
@@ -187,19 +187,3 @@ class Weather:
     def heating_season(self, minute: int) -> bool:
         day = self.origin + timedelta(days=minute // DAY)
         return CLIMATE[day.month][0] + self._interp(minute, "temp_anomaly") < 13.0
-
-    def events(self, d: int) -> list[Event]:
-        """Labelled weather moments that happen on day `d` (minute of that day)."""
-        found = []
-        for k in (0, 1):
-            for front in self.day(d + k).fronts:
-                warn = front.centre - 6 * 60
-                for minute, label, kind in (
-                    (warn, "Pressure falling: front arriving", "front"),
-                    (front.centre, "Front passing", "front"),
-                ):
-                    if d * DAY <= minute < (d + 1) * DAY:
-                        found.append(Event(minute - d * DAY, "balcony", kind, label))
-        if self.origin + timedelta(days=d) in self.story_days:
-            found.append(Event(hm("16:00"), "balcony", "smog", "Smog building up"))
-        return sorted(found, key=lambda e: e.minute)

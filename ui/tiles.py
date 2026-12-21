@@ -7,7 +7,7 @@ import streamlit as st
 
 from viz import LEVEL_COLORS, Tile, live_tiles
 
-from .common import render_page_header, require_dataset, run_with_live_refresh
+from .common import badge_text, render_page_header, require_dataset, run_with_live_refresh
 
 _METRIC_GROUPS: tuple[tuple[str, tuple[str, ...], bool], ...] = (
     ("Temperature", ("temperature",), False),
@@ -15,15 +15,6 @@ _METRIC_GROUPS: tuple[tuple[str, tuple[str, ...], bool], ...] = (
     ("CO₂", ("co2",), False),
     ("Smoke, Pressure & PM2.5", ("smoke", "pressure", "pm25"), True),
 )
-
-
-def _badge_text(tile: Tile) -> str:
-    if tile.status is None:
-        return ""
-    label, advice = tile.status.label, tile.status.advice
-    if advice and len(label) + len(advice) <= 22:
-        return f"{label} · {advice.lower()}"
-    return label
 
 
 def tile_html(tile: Tile, *, show_metric: bool = True) -> str:
@@ -48,7 +39,7 @@ def tile_html(tile: Tile, *, show_metric: bool = True) -> str:
                 border-radius: 999px;
                 white-space: nowrap;
             ">
-                {escape(_badge_text(tile))}
+                {escape(badge_text(tile))}
             </span>
         """
     return f"""

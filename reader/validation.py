@@ -1,7 +1,7 @@
-"""The record contract: one checked dictionary per reading (see docs/DATA_CONTRACT.md).
+"""The record contract: one checked dictionary per reading (see docs/ARCHITECTURE.md, part 2).
 
-Every reader calls `parse_record` (or `parse_event`) for each row it reads, so the
-rules live in one place and all file formats give the same records.
+Every reader calls `parse_record` for each row it reads, so the rules live in
+one place and all file formats give the same records.
 """
 import math
 from collections.abc import Mapping
@@ -19,7 +19,6 @@ UNIT_OF_METRIC: dict[str, str] = {
 }
 
 READING_COLUMNS: tuple[str, ...] = ("time", "room", "sensor_id", "metric", "value", "unit")
-EVENT_COLUMNS: tuple[str, ...] = ("time", "room", "kind", "label")
 
 
 class BadDataError(ValueError):
@@ -90,18 +89,4 @@ def parse_record(raw: Mapping) -> dict:
         "metric": metric,
         "value": _to_finite_float(raw["value"]),
         "unit": unit,
-    }
-
-
-def parse_event(raw: Mapping) -> dict:
-    """Check one labelled moment from events.csv and return a new event record."""
-    _check_fields_present(raw, EVENT_COLUMNS)
-    label = raw["label"]
-    if not isinstance(label, str):
-        raise BadDataError(f"label {label!r} is not text")
-    return {
-        "time": check_timestamp(raw["time"]),
-        "room": _nonempty_text(raw, "room"),
-        "kind": _nonempty_text(raw, "kind"),
-        "label": label,
     }

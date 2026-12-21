@@ -13,7 +13,7 @@ from dataclasses import dataclass
 class Metric:
     key: str           # name used in the data files
     label: str         # name shown to people
-    unit: str          # unit written to the data files (ASCII, see DATA_CONTRACT.md)
+    unit: str          # unit written to the data files (ASCII, see docs/ARCHITECTURE.md)
     display_unit: str  # unit shown to people
     decimals: int      # decimals written to the data files
 

@@ -6,14 +6,16 @@ steps compose like the generator's stream helpers (generator/stream.py):
     ds = pipe("generated", load, to_frames, clean)               # = build_dataset("generated")
     day = pipe(ds, window(last=timedelta(days=1)))               # keep the last 24 hours
     tiles = pipe("generated", load, to_frames, clean, live_tiles)  # shapers are stages too
+    ds = refresh(ds)                                             # live mode: add the new rows
 
-    load        folder   -> RawData   the readers' records, events and metadata (reader/)
+    load        folder   -> RawData   the readers' records and metadata (reader/)
     to_frames   RawData  -> Dataset   records -> pandas, times in the flat's local time
     clean       Dataset  -> Dataset   sort by time, drop duplicate readings
     window(...) Dataset  -> Dataset   keep one stretch of time (a stage factory)
+    refresh     Dataset  -> Dataset   add what the generator wrote since the files were read
 
 The readers check every row and keep file order; sorting and removing
-duplicates happen here, where they stay visible (docs/DATA_CONTRACT.md).
+duplicates happen here, where they stay visible (docs/ARCHITECTURE.md, part 2).
 """
 import functools
 from collections.abc import Callable
@@ -25,14 +27,17 @@ from pathlib import Path
 import pandas as pd
 
 from reader import (
-    EVENT_COLUMNS, READING_COLUMNS, UNIT_OF_METRIC, read_events_csv, read_metadata_json, read_readings,
-    read_wide_csv,
+    READING_COLUMNS, UNIT_OF_METRIC, BadDataError, ReadPosition, read_metadata_json,
+    read_new_readings,
 )
 
 #: Readings files `load` looks for, fastest to read first.
 READINGS_FILES: tuple[str, ...] = ("readings_wide.csv", "readings.csv", "readings.jsonl")
 
 TimeLike = datetime | date | pd.Timestamp | str
+
+#: Text columns of Dataset.readings stored as categories.
+CATEGORY_COLUMNS: tuple[str, ...] = ("room", "sensor_id", "metric", "unit")
 
 
 def pipe(value, *stages: Callable):
@@ -42,23 +47,27 @@ def pipe(value, *stages: Callable):
 
 @dataclass(frozen=True, eq=False)
 class RawData:
-    """What the readers returned, untouched."""
+    """What the readers returned, untouched, and where they stopped reading."""
     records: list[dict]
-    events: list[dict]
     metadata: dict
+    source: Path | None = None               # the readings file the records came from
+    readings_at: ReadPosition | None = None  # where the readers stopped, for `refresh`
 
 
 @dataclass(frozen=True, eq=False)
 class Dataset:
-    """Readings and events as DataFrames, plus metadata.json.
+    """Readings as a DataFrame, plus metadata.json.
 
     readings: time (tz-aware, the flat's local offset), room, sensor_id, metric, value, unit
-    events:   time, room, kind, label
+
+    `source` and `readings_at` say which file was read and how far, so `refresh`
+    can read only the rows added after that.
     """
     readings: pd.DataFrame
-    events: pd.DataFrame
     metadata: dict
     tz: tzinfo
+    source: Path | None = None
+    readings_at: ReadPosition | None = None
 
     # ---- what the data covers -------------------------------------------------
     @property
@@ -124,56 +133,40 @@ class Dataset:
 # ---- the stages -----------------------------------------------------------------
 
 def load(folder: str | Path) -> RawData:
-    """Read a generator folder with the readers: readings, events.csv and metadata.json.
+    """Read a generator folder with the readers: readings and metadata.json.
 
-    Takes the first readings file found in READINGS_FILES. A missing events.csv
-    gives no events; bad rows raise reader.BadDataError, as in the readers.
+    Takes the first readings file found in READINGS_FILES. Bad rows raise
+    reader.BadDataError, as in the readers.
     """
     folder = Path(folder)
     path = next((folder / name for name in READINGS_FILES if (folder / name).exists()), None)
     if path is None:
         raise FileNotFoundError(f"{folder}: no {', '.join(READINGS_FILES)}; run `uv run generate.py` first")
     metadata = read_metadata_json(folder / "metadata.json")
-    if path.name == "readings_wide.csv":
-        records = read_wide_csv(path, metadata)  # pass metadata: read it once, not twice
-    else:
-        records = read_readings(path)
-    events_path = folder / "events.csv"
-    events = read_events_csv(events_path) if events_path.exists() else []
-    return RawData(records, events, metadata)
+    records, readings_at = read_new_readings(path, None, metadata)  # from the start: the whole file
+    return RawData(records, metadata, path, readings_at)
 
 
 def to_frames(raw: RawData) -> Dataset:
-    """Turn the records into DataFrames.
+    """Turn the records into a DataFrame.
 
     Times become tz-aware Timestamps in the flat's offset (the one the files are
     written in), so 18:34 in the file is 18:34 here. Text columns become
     categories: a month is ~600,000 rows but only 14 streams.
     """
     tz = _flat_timezone(raw)
-    readings = pd.DataFrame.from_records(raw.records, columns=list(READING_COLUMNS))
-    readings["time"] = _to_times(readings["time"], tz)
-    readings["value"] = readings["value"].astype("float64")
-    for column in ("room", "sensor_id", "metric", "unit"):
-        readings[column] = readings[column].astype("category")
-    events = pd.DataFrame.from_records(raw.events, columns=list(EVENT_COLUMNS))
-    events["time"] = _to_times(events["time"], tz)
-    return Dataset(readings, events, raw.metadata, tz)
+    return Dataset(_readings_frame(raw.records, tz), raw.metadata, tz, raw.source, raw.readings_at)
 
 
 def clean(ds: Dataset) -> Dataset:
     """Sort by time (stable, so the stream order within a minute stays) and drop duplicate
     readings of one stream at one time, keeping the last one written."""
-    readings = (ds.readings.sort_values("time", kind="stable")
-                .drop_duplicates(["time", "room", "metric"], keep="last")
-                .reset_index(drop=True))
-    events = ds.events.sort_values("time", kind="stable").drop_duplicates().reset_index(drop=True)
-    return replace(ds, readings=readings, events=events)
+    return replace(ds, readings=_clean_readings(ds.readings))
 
 
 def window(start: TimeLike | None = None, end: TimeLike | None = None, *,
            last: timedelta | None = None) -> Callable[[Dataset], Dataset]:
-    """A stage that keeps readings and events with start <= time <= end.
+    """A stage that keeps readings with start <= time <= end.
 
     `end` defaults to the newest reading; `last` sets start to end - last.
     Naive times and dates are taken in the flat's local time.
@@ -189,7 +182,7 @@ def window(start: TimeLike | None = None, end: TimeLike | None = None, *,
             low = high - last
         else:
             low = None
-        return replace(ds, readings=_between(ds.readings, low, high), events=_between(ds.events, low, high))
+        return replace(ds, readings=_between(ds.readings, low, high))
     return stage
 
 
@@ -198,7 +191,69 @@ def build_dataset(folder: str | Path) -> Dataset:
     return pipe(folder, load, to_frames, clean)
 
 
+def refresh(ds: Dataset) -> Dataset:
+    """Live mode: `ds` plus the readings the generator wrote since they were read.
+
+    Reads only the new rows (reader.read_new_readings), so a refresh costs
+    milliseconds where build_dataset costs seconds. Returns `ds` itself when
+    nothing was added. Rebuilds from scratch when the generator was restarted
+    (metadata.json changed, or a file was rewritten). A Dataset that was not
+    read from a folder comes back unchanged.
+    """
+    if ds.source is None:
+        return ds
+    folder = ds.source.parent
+    if read_metadata_json(folder / "metadata.json") != ds.metadata:
+        return build_dataset(folder)
+    try:
+        records, readings_at = read_new_readings(ds.source, ds.readings_at, ds.metadata)
+    except BadDataError:
+        return build_dataset(folder)  # a rewritten file; a really bad row raises again here
+    if not records:
+        if readings_at == ds.readings_at:
+            return ds
+        return replace(ds, readings_at=readings_at)  # only blank lines were added
+    readings = _append(ds.readings, _clean_readings(_readings_frame(records, ds.tz)), _clean_readings)
+    return replace(ds, readings=readings, readings_at=readings_at)
+
+
 # ---- helpers --------------------------------------------------------------------
+
+def _readings_frame(records: list[dict], tz: tzinfo) -> pd.DataFrame:
+    readings = pd.DataFrame.from_records(records, columns=list(READING_COLUMNS))
+    readings["time"] = _to_times(readings["time"], tz)
+    readings["value"] = readings["value"].astype("float64")
+    for column in CATEGORY_COLUMNS:
+        readings[column] = readings[column].astype("category")
+    return readings
+
+
+def _clean_readings(readings: pd.DataFrame) -> pd.DataFrame:
+    return (readings.sort_values("time", kind="stable")
+            .drop_duplicates(["time", "room", "metric"], keep="last")
+            .reset_index(drop=True))
+
+
+def _append(old: pd.DataFrame, new: pd.DataFrame, clean_frame: Callable[[pd.DataFrame], pd.DataFrame]) -> pd.DataFrame:
+    """`old` + `new`, both clean, as one clean frame.
+
+    Live rows come after the old ones, so concatenating keeps the order; only
+    when `new` reaches back into `old`'s time is the whole frame cleaned again.
+    """
+    if new.empty:
+        return old
+    if old.empty:
+        return new
+    categories = [c for c in old.columns if isinstance(old[c].dtype, pd.CategoricalDtype)]
+    new = new.copy()
+    for column in categories:
+        if set(new[column].cat.categories) <= set(old[column].cat.categories):
+            new[column] = new[column].astype(old[column].dtype)  # same categories: concat keeps the dtype
+    combined = pd.concat([old, new], ignore_index=True)
+    for column in categories:
+        if not isinstance(combined[column].dtype, pd.CategoricalDtype):  # a new room or metric appeared
+            combined[column] = combined[column].astype("category")
+    return combined if new["time"].iloc[0] > old["time"].iloc[-1] else clean_frame(combined)
 
 def _flat_timezone(raw: RawData) -> tzinfo:
     """The offset the files are written in: the first reading's, else metadata's start, else UTC."""

@@ -38,15 +38,6 @@ class Night:
     lights_out: int        # minute of the day both go to sleep
     door_open: bool
     window: float          # 0 = shut, 0.2 = tilted
-    label: str
-
-
-@dataclass(frozen=True)
-class Event:
-    minute: int
-    room: str
-    kind: str
-    label: str
 
 
 @dataclass
@@ -63,7 +54,6 @@ class DayPlan:
     burning: list[float] = field(default_factory=lambda: [0.0] * DAY)  # 0..1, how badly
     hood: list[bool] = field(default_factory=lambda: [False] * DAY)
     heating_boost: dict[str, float] = field(default_factory=dict)  # room -> extra °C today
-    events: list[Event] = field(default_factory=list)
     night: Night | None = None  # tonight's bedroom set-up, used by tomorrow's plan too
 
     def __post_init__(self):
@@ -86,35 +76,22 @@ class DayPlan:
         start, end = max(0, start), min(DAY, end)
         series[start:end] = [value] * max(0, end - start)
 
-    def event(self, minute: int, room: str, kind: str, label: str) -> None:
-        if 0 <= minute < DAY:
-            self.events.append(Event(minute, room, kind, label))
-
-    def open_window(self, room: str, start: int, end: int, opening: float = 1.0,
-                    open_label: str | None = None, close_label: str | None = None) -> None:
+    def open_window(self, room: str, start: int, end: int, opening: float = 1.0) -> None:
         self.set(self.window[room], start, end, opening)
-        word = "tilted" if opening < 0.5 else "opened"
-        self.event(start, room, "window_open", open_label or f"Window {word}")
-        self.event(end, room, "window_close", close_label or "Window closed")
 
     def cook(self, start: int, end: int, power: float, dish: str, hood_from: int | None = None,
-             burn: tuple[int, int] | None = None, label: str | None = None) -> None:
+             burn: tuple[int, int] | None = None) -> None:
         self.set(self.cooking, start, end, power)
         if dish == "fry":
             self.set(self.frying, start, end, 1.0)
         elif dish == "boil":
             self.set(self.boiling, start, end, 1.0)
-        self.event(start, "kitchen", "cooking_start", label or f"Cooking starts ({dish})")
-        self.event(end, "kitchen", "cooking_end", "Cooking ends")
         if hood_from is not None:
             self.set(self.hood, hood_from, end + 5, True)
-            self.event(hood_from, "kitchen", "hood_on", "Hood on")
-            self.event(end + 5, "kitchen", "hood_off", "Hood off")
         if burn is not None:
             b0, b1 = burn
             for m in range(b0, min(b1, DAY)):
                 self.burning[m] = (m - b0 + 1) / (b1 - b0)  # gets worse until the pan comes off
-            self.event(b0, "kitchen", "burning", "Food burning!")
 
     def sleep(self, start: int, end: int, door_open: bool, window: float) -> None:
         for person in PEOPLE:
@@ -136,24 +113,22 @@ def _night(rng: random.Random, plan_kind: str, warm: bool) -> Night:
     lights_out = min(lights_out, DAY - 10)
     roll = rng.random()
     if roll < (0.65 if warm else 0.30):
-        return Night(lights_out, False, round(rng.uniform(0.08, 0.15), 2), "Lights out, window tilted")
+        return Night(lights_out, False, round(rng.uniform(0.08, 0.15), 2))
     if roll < (0.85 if warm else 0.65):
-        return Night(lights_out, True, 0.0, "Lights out, door open")
-    return Night(lights_out, False, 0.0, "Lights out, door closed")
+        return Night(lights_out, True, 0.0)
+    return Night(lights_out, False, 0.0)
 
 
 def _start_day(plan: DayPlan, previous: Night | None, wake: int) -> None:
     """The end of last night: both asleep in the bedroom until `wake`."""
-    night = previous or Night(0, True, 0.0, "")
+    night = previous or Night(0, True, 0.0)
     plan.sleep(0, wake, night.door_open, night.window)
-    plan.event(wake, "bedroom", "wake", "Wake up")
 
 
 def _end_day(plan: DayPlan, night: Night) -> None:
     for person in PEOPLE:
         plan.be(person, "bedroom", night.lights_out - 20, night.lights_out, "active")
     plan.sleep(night.lights_out, DAY, night.door_open, night.window)
-    plan.event(night.lights_out, "bedroom", "sleep", night.label)
     plan.night = night
 
 
@@ -218,8 +193,6 @@ def weekday(day: date, rng: random.Random, previous: Night | None, warm: bool) -
         plan.be("a", "office", start, end, "rest")
         plan.set(plan.door_open["office"], start, end, False)
         _office_airings(plan, rng, start, end)
-    plan.event(work, "office", "work_start", "Start work")
-    plan.event(done, "office", "work_end", "Stop work")
     plan.be("a", "kitchen", lunch, back - 5, "active")
     if rng.random() < 0.5:
         c0 = lunch + 5
@@ -270,7 +243,7 @@ def weekend(day: date, rng: random.Random, previous: Night | None, warm: bool) -
 
 
 #: The night before the story day: shut door, no window (slide 10).
-STORY_NIGHT = Night(hm("23:00"), False, 0.0, "Door closed, lights out")
+STORY_NIGHT = Night(hm("23:00"), False, 0.0)
 
 
 def story(day: date, previous: Night | None) -> DayPlan:
@@ -283,7 +256,7 @@ def story(day: date, previous: Night | None) -> DayPlan:
     _start_day(plan, previous or STORY_NIGHT, wake)
     for person in PEOPLE:
         plan.be(person, "bedroom", wake, wake + 15, "active")
-    plan.open_window("bedroom", wake, wake + 20, 1.0, "Window opened 07:30", "Window closed")
+    plan.open_window("bedroom", wake, wake + 20, 1.0)
     for person in PEOPLE:
         plan.be(person, "kitchen", hm("07:45"), hm("08:00"), "active")
     plan.be("b", None, hm("08:00"), hm("17:45"))
@@ -291,23 +264,17 @@ def story(day: date, previous: Night | None) -> DayPlan:
     # Scenario 4: long office work, one 10-minute airing at noon.
     plan.be("a", "office", hm("08:00"), hm("18:00"), "rest")
     plan.set(plan.door_open["office"], hm("08:00"), hm("18:00"), False)
-    plan.event(hm("08:00"), "office", "work_start", "Arrive at work")
-    plan.open_window("office", hm("12:00"), hm("12:10"), 1.0, "Window open 10 min", "Window closed")
-    plan.event(hm("18:00"), "office", "work_end", "Stop work")
+    plan.open_window("office", hm("12:00"), hm("12:10"), 1.0)
 
     # Scenario 2: smoky cooking almost sets off the alarm.
     for person in PEOPLE:
         plan.be(person, "kitchen", hm("18:05"), hm("19:00"), "active")
-    plan.cook(hm("18:20"), hm("18:35"), 1.0, "fry", burn=(hm("18:24"), hm("18:35")),
-              label="Frying starts")
+    plan.cook(hm("18:20"), hm("18:35"), 1.0, "fry", burn=(hm("18:24"), hm("18:35")))
     plan.set(plan.hood, hm("18:36"), hm("19:05"), True)
     plan.set(plan.window["kitchen"], hm("18:36"), hm("18:56"), 1.0)
-    plan.event(hm("18:36"), "kitchen", "hood_on", "Hood on, window open")
-    plan.event(hm("18:56"), "kitchen", "window_close", "Window closed")
-    plan.event(hm("19:05"), "kitchen", "hood_off", "Hood off")
 
     # Scenario 1 (smog) and the falling pressure are outdoor: see weather.py.
-    _end_day(plan, Night(hm("23:20"), True, 0.0, "Lights out, door open"))
+    _end_day(plan, Night(hm("23:20"), True, 0.0))
     return plan
 
 
@@ -337,7 +304,6 @@ class Planner:
         tomorrow = date.fromordinal(day.toordinal() + 1)
         if tomorrow in self.story_days:
             # Replace tonight with the closed-door night of slide 10.
-            plan.events = [e for e in plan.events if e.kind != "sleep"]
             evening = STORY_NIGHT.lights_out - 60
             for person in PEOPLE:
                 plan.be(person, FLAT, evening, STORY_NIGHT.lights_out, "rest")

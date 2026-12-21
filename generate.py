@@ -1,4 +1,4 @@
-"""Generate simulated smart-home sensor data. See docs/DATA_GENERATOR.md.
+"""Generate simulated smart-home sensor data. See docs/ARCHITECTURE.md, part 1.
 
     python generate.py            # last 30 days, one reading per minute -> generated/
     python generate.py --live     # ... then keep adding readings in real time

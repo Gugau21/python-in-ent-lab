@@ -163,13 +163,6 @@ class StoryDayTests(unittest.TestCase):
         kpa = vpd_kpa(self.value("20:00", "bedroom_temperature"), self.value("20:00", "bedroom_humidity"))
         self.assertGreater(kpa, 1.8)  # above the 20-24 °C / 40-60 % comfort box (slide 12)
 
-    def test_story_events_are_labelled(self):
-        labels = {(e.time.strftime("%H:%M"), e.label) for t in self.ticks for e in t.events
-                  if e.time.date() == STORY}
-        for expected in (("07:30", "Window opened 07:30"), ("12:00", "Window open 10 min"),
-                         ("18:20", "Frying starts"), ("18:36", "Hood on, window open")):
-            self.assertIn(expected, labels)
-
     def test_auto_story_day_is_the_latest_day_whose_20_00_fits(self):
         start = at(date(2026, 12, 1), "00:00")
         self.assertEqual(story_day_for(start, at(STORY, "20:00"), "auto"), STORY)
@@ -193,7 +186,7 @@ class FileTests(unittest.TestCase):
 
     def test_every_file_is_written(self):
         names = {p.name for p in self.folder.iterdir()}
-        self.assertEqual(names, {"readings.csv", "readings_wide.csv", "readings.jsonl", "events.csv",
+        self.assertEqual(names, {"readings.csv", "readings_wide.csv", "readings.jsonl",
                                  "metadata.json"})
         self.assertEqual(self.rows, 24 * 12)
 
@@ -210,12 +203,6 @@ class FileTests(unittest.TestCase):
         self.assertEqual(rows[0], ["time", *COLUMNS])
         self.assertEqual(len(rows), 1 + 24 * 12)
         self.assertEqual(rows[1][0], "2026-12-17T00:00:00+01:00")
-
-    def test_events_csv_has_the_story_labels(self):
-        with (self.folder / "events.csv").open(encoding="utf-8") as stream:
-            rows = list(csv.DictReader(stream))
-        self.assertEqual(tuple(rows[0]), ("time", "room", "kind", "label"))
-        self.assertIn("Frying starts", {r["label"] for r in rows})
 
     def test_metadata_carries_the_catalog(self):
         meta = json.loads((self.folder / "metadata.json").read_text(encoding="utf-8"))

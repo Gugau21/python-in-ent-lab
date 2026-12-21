@@ -11,8 +11,9 @@ from pathlib import Path
 from generator import METRICS, simulate, until
 from generator.files import write_dataset
 from reader import (
-    UNIT_OF_METRIC, BadDataError, iter_readings, parse_event, parse_record,
-    read_events_csv, read_json_lines, read_long_csv, read_metadata_json, read_readings, read_wide_csv,
+    UNIT_OF_METRIC, BadDataError, ReadPosition, iter_readings, parse_record,
+    read_json_lines, read_long_csv, read_metadata_json, read_new_readings,
+    read_readings, read_wide_csv,
 )
 
 CET = timezone(timedelta(hours=1))
@@ -72,12 +73,6 @@ class ParseRecordTests(unittest.TestCase):
     def test_numbers_from_json_are_accepted(self):
         self.assertEqual(parse_record({**GOOD, "value": 7})["value"], 7.0)
 
-    def test_events(self):
-        raw = {"time": "2026-12-20T18:36:00+01:00", "room": "kitchen", "kind": "hood_on", "label": "Hood on"}
-        self.assertEqual(parse_event(raw), raw)
-        with self.assertRaises(BadDataError):
-            parse_event({**raw, "kind": ""})
-
 
 class GeneratedFileTests(unittest.TestCase):
     """Read real generator output: two hours ending at the slides' 'now'."""
@@ -117,12 +112,34 @@ class GeneratedFileTests(unittest.TestCase):
         self.assertAlmostEqual(last["balcony", "pm25"], 92, delta=5)
         self.assertAlmostEqual(last["balcony", "pressure"], 1003, delta=1.5)
 
-    def test_events_and_metadata(self):
-        kinds = {e["kind"] for e in read_events_csv(self.folder / "events.csv")}
-        self.assertIn("burning", kinds)
+    def test_metadata(self):
         metadata = read_metadata_json(self.folder / "metadata.json")
         self.assertEqual(metadata["seed"], 42)
         self.assertEqual(len(metadata["streams"]), 14)
+
+    def grow(self, name, read_new, read_all):
+        """Let a copy of `name` grow in pieces, cut anywhere (also mid-line), as in live mode.
+
+        Reading the new rows after each piece must add up to reading the whole file once.
+        """
+        content = (self.folder / name).read_bytes()
+        with tempfile.TemporaryDirectory() as tmp:
+            copy = Path(tmp) / name
+            (Path(tmp) / "metadata.json").write_bytes((self.folder / "metadata.json").read_bytes())
+            for cuts in ([], [5], [len(content) // 3, len(content) // 3 + 1, 2 * len(content) // 3]):
+                with self.subTest(name=name, cuts=cuts):
+                    records, position = [], None
+                    for cut in [*cuts, len(content)]:
+                        copy.write_bytes(content[:cut])
+                        new, position = read_new(copy, position)
+                        records += new
+                    self.assertEqual(records, read_all(copy))
+                    self.assertEqual(read_new(copy, position), ([], position))
+            self.assertEqual(position, ReadPosition(len(content), content.count(b"\n") + 1))
+
+    def test_live_readings_add_up_to_the_whole_file(self):
+        for name in ("readings.csv", "readings_wide.csv", "readings.jsonl"):
+            self.grow(name, read_new_readings, read_readings)
 
 
 class BrokenFileTests(unittest.TestCase):
@@ -160,9 +177,34 @@ class BrokenFileTests(unittest.TestCase):
         path = self.write("readings.jsonl", json.dumps(GOOD) + "\n" + json.dumps(GOOD)[:20])
         self.assertEqual(len(read_json_lines(path)), 1)
 
+    def test_live_read_before_the_header_is_written(self):
+        path = self.write("readings.csv", HEADER[:10])
+        self.assertEqual(read_new_readings(path), ([], None))
+        path = self.write("readings.csv", HEADER)
+        self.assertEqual(read_new_readings(path), ([], ReadPosition(len(HEADER), 2)))
+
+    def test_live_error_names_the_line_and_keeps_the_position(self):
+        path = self.write("readings.csv", HEADER + ROW)
+        records, position = read_new_readings(path)
+        self.assertEqual(len(records), 1)
+        self.write("readings.csv", HEADER + ROW + ROW + ROW.replace("7.12", "high"))
+        with self.assertRaisesRegex(BadDataError, r"readings\.csv, line 4: value 'high'"):
+            read_new_readings(path, position)
+        self.write("readings.csv", HEADER + ROW + ROW + ROW)  # a retry from the same position works
+        self.assertEqual(len(read_new_readings(path, position)[0]), 2)
+
+    def test_live_read_of_a_rewritten_file(self):
+        path = self.write("readings.csv", HEADER + ROW + ROW)
+        _, position = read_new_readings(path)
+        for text in (HEADER, HEADER + ROW[:40] + ROW + ROW):  # shorter, or no line starts at the position
+            self.write("readings.csv", text)
+            with self.assertRaisesRegex(BadDataError, "rewritten"):
+                read_new_readings(path, position)
+
     def test_windows_line_endings(self):
         path = self.write("readings.csv", (HEADER + ROW).replace("\n", "\r\n"))
         self.assertEqual(read_long_csv(path)[0]["unit"], "%obs/m")
+        self.assertEqual(read_new_readings(path)[0], read_long_csv(path))
 
     def test_jsonl_errors(self):
         path = self.write("readings.jsonl", json.dumps(GOOD) + "\n\n{not json}\n")
